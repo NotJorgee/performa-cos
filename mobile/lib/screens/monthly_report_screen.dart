@@ -139,9 +139,6 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
     if (_filtered.isEmpty) return;
     DateTime startDate = _monthStartDate;
     DateTime endDate = _monthEndDate;
-    final excludedIso = <String>{};
-
-    final loggedIsos = _filtered.map(_isoOfRecord).where((e) => e.isNotEmpty).toSet().toList()..sort();
 
     List<Map<String, dynamic>> computeSelectedRows() {
       final sIso = _isoOfDate(startDate);
@@ -150,7 +147,6 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
         final iso = _isoOfRecord(r);
         if (iso.isEmpty) return true;
         if (iso.compareTo(sIso) < 0 || iso.compareTo(eIso) > 0) return false;
-        if (excludedIso.contains(iso)) return false;
         return true;
       }).toList();
     }
@@ -161,9 +157,6 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
         builder: (ctx, setDialogState) {
           final selectedRows = computeSelectedRows();
           final coverageLabel = _formatPeriodLabel(startDate, endDate);
-          final sIso = _isoOfDate(startDate);
-          final eIso = _isoOfDate(endDate);
-          final inRangeDates = loggedIsos.where((d) => d.compareTo(sIso) >= 0 && d.compareTo(eIso) <= 0).toList();
 
           return AlertDialog(
             titlePadding: const EdgeInsets.fromLTRB(20, 16, 12, 0),
@@ -176,9 +169,6 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
             ]),
             content: SingleChildScrollView(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                Text('Select the dates from $_month $_year to include in your DAR PDF export.',
-                    style: const TextStyle(fontSize: 12.5, color: AppColors.ink500)),
-                const SizedBox(height: 12),
                 Row(children: [
                   Expanded(
                     child: OutlinedButton.icon(
@@ -193,7 +183,6 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
                           setDialogState(() {
                             startDate = picked;
                             if (endDate.isBefore(picked)) endDate = picked;
-                            excludedIso.clear();
                           });
                         }
                       },
@@ -215,7 +204,6 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
                           setDialogState(() {
                             endDate = picked;
                             if (startDate.isAfter(picked)) startDate = picked;
-                            excludedIso.clear();
                           });
                         }
                       },
@@ -224,25 +212,6 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
                     ),
                   ),
                 ]),
-                if (inRangeDates.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  const Text('Logged Dates Included:', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
-                  const SizedBox(height: 6),
-                  Wrap(spacing: 6, runSpacing: 6, children: [
-                    for (final iso in inRangeDates)
-                      FilterChip(
-                        label: Text(iso.substring(5), style: const TextStyle(fontSize: 11.5)),
-                        selected: !excludedIso.contains(iso),
-                        onSelected: (sel) => setDialogState(() {
-                          if (sel) {
-                            excludedIso.remove(iso);
-                          } else {
-                            excludedIso.add(iso);
-                          }
-                        }),
-                      ),
-                  ]),
-                ],
                 const SizedBox(height: 12),
                 Container(
                   width: double.infinity,

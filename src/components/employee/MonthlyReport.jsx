@@ -54,7 +54,6 @@ export default function MonthlyReport({
   const [showDownloadModal, setShowDownloadModal] = useState(false);
   const [pdfStartDate, setPdfStartDate] = useState('');
   const [pdfEndDate, setPdfEndDate] = useState('');
-  const [excludedPdfDates, setExcludedPdfDates] = useState(() => new Set());
 
   const targetUserId = employeeId || api?.auth?.getCurrentUser()?.id || null;
   const getMonthlyCacheKey = (m, y) => `monthly_dar_${targetUserId || 'me'}_${m}_${y}_full_month`;
@@ -200,18 +199,6 @@ export default function MonthlyReport({
     });
   }, [records, selectedMonth, selectedYear]);
 
-  // Logged dates inside the active month for quick per-date selection in the modal
-  const loggedDatesInMonth = useMemo(() => {
-    const counts = new Map();
-    filteredRecords.forEach((rec) => {
-      const iso = resolveRecordIsoDate(rec);
-      if (iso) counts.set(iso, (counts.get(iso) || 0) + 1);
-    });
-    return Array.from(counts.entries())
-      .sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([iso, count]) => ({ iso, count }));
-  }, [filteredRecords]);
-
   const pdfSelectedRecords = useMemo(() => {
     if (!pdfStartDate && !pdfEndDate) return filteredRecords;
     return filteredRecords.filter((rec) => {
@@ -219,15 +206,14 @@ export default function MonthlyReport({
       if (!iso) return true;
       if (pdfStartDate && iso < pdfStartDate) return false;
       if (pdfEndDate && iso > pdfEndDate) return false;
-      if (excludedPdfDates.has(iso)) return false;
       return true;
     });
-  }, [filteredRecords, pdfStartDate, pdfEndDate, excludedPdfDates]);
+  }, [filteredRecords, pdfStartDate, pdfEndDate]);
 
   const pdfCoverageLabel = useMemo(() => {
     const s = pdfStartDate || monthBounds.startIso;
     const e = pdfEndDate || monthBounds.endIso;
-    if (s === monthBounds.startIso && e === monthBounds.endIso && excludedPdfDates.size === 0) {
+    if (s === monthBounds.startIso && e === monthBounds.endIso) {
       return cutoffLabel;
     }
     const fmt = (iso) => {
@@ -242,12 +228,11 @@ export default function MonthlyReport({
       return `${months[Number(sm) - 1]} ${sd}–${ed}, ${sy}`;
     }
     return `${fmt(s)} – ${fmt(e)}`;
-  }, [pdfStartDate, pdfEndDate, monthBounds, excludedPdfDates, cutoffLabel, months]);
+  }, [pdfStartDate, pdfEndDate, monthBounds, cutoffLabel, months]);
 
   const openDownloadModal = () => {
     setPdfStartDate(monthBounds.startIso);
     setPdfEndDate(monthBounds.endIso);
-    setExcludedPdfDates(new Set());
     setShowDownloadModal(true);
   };
 
@@ -658,13 +643,8 @@ export default function MonthlyReport({
             }}
           >
             <div style={{ padding: '18px 22px', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div>
-                <div style={{ fontSize: '16px', fontWeight: 700, color: 'var(--ink-900, #0f172a)' }}>
-                  Select Dates for DAR PDF
-                </div>
-                <div style={{ fontSize: '12px', color: 'var(--ink-500, #64748b)', marginTop: '2px' }}>
-                  {cutoffLabel}
-                </div>
+              <div style={{ fontSize: '16px', fontWeight: 700, color: 'var(--ink-900, #0f172a)' }}>
+                Select Dates for DAR PDF
               </div>
               <button
                 type="button"
@@ -740,75 +720,6 @@ export default function MonthlyReport({
                 </div>
               </div>
 
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                  <span style={{ fontSize: '12px', fontWeight: 600, color: '#475569' }}>
-                    Logged Dates in Range (click to include/exclude)
-                  </span>
-                  {excludedPdfDates.size > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setExcludedPdfDates(new Set())}
-                      style={{
-                        background: 'transparent',
-                        border: 'none',
-                        color: 'var(--brand, #6d1d26)',
-                        fontSize: '12px',
-                        fontWeight: 600,
-                        cursor: 'pointer',
-                        padding: 0,
-                      }}
-                    >
-                      Include All
-                    </button>
-                  )}
-                </div>
-
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', maxHeight: '180px', overflowY: 'auto', padding: '2px' }}>
-                  {loggedDatesInMonth.filter(({ iso }) => (!pdfStartDate || iso >= pdfStartDate) && (!pdfEndDate || iso <= pdfEndDate)).length === 0 ? (
-                    <div style={{ fontSize: '12px', color: '#64748b', fontStyle: 'italic' }}>
-                      No accomplishment records logged in this date range.
-                    </div>
-                  ) : (
-                    loggedDatesInMonth
-                      .filter(({ iso }) => (!pdfStartDate || iso >= pdfStartDate) && (!pdfEndDate || iso <= pdfEndDate))
-                      .map(({ iso, count }) => {
-                        const isIncluded = !excludedPdfDates.has(iso);
-                        const label = new Date(`${iso}T00:00:00`).toLocaleDateString('en-US', {
-                          month: 'short',
-                          day: 'numeric',
-                        });
-                        return (
-                          <button
-                            key={iso}
-                            type="button"
-                            onClick={() => {
-                              setExcludedPdfDates((prev) => {
-                                const next = new Set(prev);
-                                if (next.has(iso)) next.delete(iso);
-                                else next.add(iso);
-                                return next;
-                              });
-                            }}
-                            style={{
-                              padding: '6px 11px',
-                              borderRadius: '999px',
-                              fontSize: '12px',
-                              fontWeight: 600,
-                              cursor: 'pointer',
-                              border: isIncluded ? '1px solid var(--brand, #6d1d26)' : '1px solid #cbd5e1',
-                              background: isIncluded ? 'var(--brand, #6d1d26)' : '#f8fafc',
-                              color: isIncluded ? '#fff' : '#64748b',
-                            }}
-                          >
-                            {label} ({count})
-                          </button>
-                        );
-                      })
-                  )}
-                </div>
-              </div>
-
               <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '10px 12px', fontSize: '12px', color: '#334155', display: 'flex', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
                 <span><strong>Coverage:</strong> {pdfCoverageLabel}</span>
                 <span><strong>Selected:</strong> {pdfSelectedRecords.length} record(s)</span>
@@ -818,7 +729,7 @@ export default function MonthlyReport({
             <div style={{ padding: '14px 22px', borderTop: '1px solid #e2e8f0', display: 'flex', justifyContent: 'flex-end', gap: '10px', background: '#f8fafc' }}>
               <button
                 type="button"
-                className="btn-outline"
+                className="btn btn-sm"
                 onClick={() => setShowDownloadModal(false)}
                 disabled={isExportingPdf}
               >
@@ -826,7 +737,7 @@ export default function MonthlyReport({
               </button>
               <button
                 type="button"
-                className="btn-primary"
+                className="btn btn-primary btn-sm"
                 disabled={isExportingPdf || pdfSelectedRecords.length === 0}
                 onClick={async () => {
                   await handlePrint();
