@@ -1,0 +1,184 @@
+import datetime
+import unittest
+from unittest.mock import patch
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.database import Base
+from app import models
+from app.routers import attendance
+from app.scheduler import finalize_daily_campus_presence
+
+
+class PresenceMonitoringTests(unittest.TestCase):
+    def setUp(self):
+        self.engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        Base.metadata.create_all(bind=self.engine)
+        SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=self.engine)
+        self.db = SessionLocal()
+
+        self.dept_admin = models.Department(id=1, name="College of Engineering")
+        self.dept_maint = models.Department(id=22, name="Maintenance and Janitorial Services")
+        self.db.add_all([self.dept_admin, self.dept_maint])
+
+        self.campus = models.CampusGeofence(
+            id="evsu_ormoc_main",
+            name="EVSU Main Campus",
+            short_name="Main Campus",
+            latitude=11.0065,
+            longitude=124.6075,
+            radius_meters=500.0,
+            boundary_type="radius",
+            enforce_geofence=True,
+            is_primary=True,
+        )
+        self.db.add(self.campus)
+
+        contract_start = datetime.date(2026, 1, 1)
+        contract_end = datetime.date(2027, 12, 31)
+
+        self.hr_user = models.UserAccount(
+            id=1,
+            employee_id_number="HR-001",
+            full_name="HR Officer",
+            email="hr@evsu.edu.ph",
+            password_hash="x",
+            role="HR Personnel",
+            department_id=1,
+            is_active=True,
+        )
+        self.emp_zara = models.UserAccount(
+            id=2,
+            employee_id_number="COS-002",
+            full_name="Zara Mendoza",
+            email="zara@evsu.edu.ph",
+            password_hash="x",
+            role="COS Employee",
+            department_id=1,
+            is_active=True,
+            contract_start_date=contract_start,
+            contract_end_date=contract_end,
+        )
+        self.emp_ana = models.UserAccount(
+            id=3,
+            employee_id_number="COS-003",
+            full_name="Ana Cruz",
+            email="ana@evsu.edu.ph",
+            password_hash="x",
+            role="COS Employee",
+            department_id=22,
+            is_active=True,
+            contract_start_date=contract_start,
+            contract_end_date=contract_end,
+        )
+        self.db.add_all([self.hr_user, self.emp_zara, self.emp_ana])
+        self.db.commit()
+
+    def tearDown(self):
+        self.db.close()
+        self.engine.dispose()
+
+    def test_shift_aware_late_buffers_and_zero_audit_spam(self):
+        # 8:18 AM on Monday -> on-time for Admin (8:20 AM buffer)
+        with patch.object(attendance, "get_pht_now", return_value=datetime.datetime(2026, 11, 30, 8, 18)):
+            res_admin = attendance.attendance_presence_ping(
+                attendance.PresencePingRequest(latitude=11.0065, longitude=124.6075, accuracy=15.0, source="auto"),
+                db=self.db,
+                current_user=self.emp_zara,
+            )
+        self.assertEqual(res_admin["status"], "on_campus")
+        self.assertFalse(res_admin["late_arrival"])
+        self.assertEqual(res_admin["transition"], "entered_campus")
+
+        # 7:22 AM on Monday -> Late for Maintenance (7:20 AM buffer)
+        with patch.object(attendance, "get_pht_now", return_value=datetime.datetime(2026, 11, 30, 7, 22)):
+            res_maint = attendance.attendance_presence_ping(
+                attendance.PresencePingRequest(latitude=11.0065, longitude=124.6075, accuracy=15.0, source="auto"),
+                db=self.db,
+                current_user=self.emp_ana,
+            )
+        self.assertTrue(res_maint["late_arrival"])
+        self.assertEqual(res_maint["minutes_late"], 22)
+
+        # Routine pings must not spam audit_logs
+        self.assertEqual(self.db.query(models.AuditLog).count(), 0)
+
+    def test_ra10173_privacy_guard_wipes_off_campus_coords_and_roster_sorted_az(self):
+        with patch.object(attendance, "get_pht_now", return_value=datetime.datetime(2026, 11, 30, 8, 10)):
+            attendance.attendance_presence_ping(
+                attendance.PresencePingRequest(latitude=11.0065, longitude=124.6075, accuracy=12.0, source="auto"),
+                db=self.db,
+                current_user=self.emp_zara,
+            )
+            attendance.attendance_presence_ping(
+                attendance.PresencePingRequest(latitude=11.0065, longitude=124.6075, accuracy=12.0, source="auto"),
+                db=self.db,
+                current_user=self.emp_ana,
+            )
+
+        # Zara exits campus at lunch (12:05 PM) -> live GPS wiped
+        with patch.object(attendance, "get_pht_now", return_value=datetime.datetime(2026, 11, 30, 12, 5)):
+            exit_res = attendance.attendance_presence_ping(
+                attendance.PresencePingRequest(latitude=11.2443, longitude=125.0039, accuracy=20.0, source="auto"),
+                db=self.db,
+                current_user=self.emp_zara,
+            )
+        self.assertEqual(exit_res["status"], "off_campus")
+
+        zara_log = self.db.query(models.AttendanceLog).filter_by(user_id=self.emp_zara.id).first()
+        self.assertEqual(zara_log.presence_state, "off_campus")
+        self.assertIsNone(zara_log.last_latitude)
+        self.assertIsNone(zara_log.last_longitude)
+        self.assertEqual(zara_log.undertime_minutes, 0)
+
+        # Roster checked at 12:35 PM (Ana last seen 8:10 AM -> Signal Stale!)
+        with patch.object(attendance, "get_pht_now", return_value=datetime.datetime(2026, 11, 30, 12, 35)):
+            roster_res = attendance.get_department_attendance_roster(
+                date="2026-11-30",
+                db=self.db,
+                current_user=self.hr_user,
+            )
+
+        names = [r["name"] for r in roster_res["roster"]]
+        self.assertEqual(names, ["Ana Cruz", "Zara Mendoza"])  # Strict A-Z sort
+        ana_row, zara_row = roster_res["roster"]
+        self.assertTrue(ana_row["signal_stale"])
+        self.assertIsNotNone(ana_row["last_latitude"])
+        self.assertEqual(zara_row["presence_state"], "off_campus")
+        self.assertIsNone(zara_row["last_latitude"])
+        self.assertIsNone(zara_row["last_longitude"])
+
+    def test_evening_scheduler_finalizes_open_presence_logs(self):
+        with patch.object(attendance, "get_pht_now", return_value=datetime.datetime(2026, 11, 30, 8, 5)):
+            attendance.attendance_presence_ping(
+                attendance.PresencePingRequest(latitude=11.0065, longitude=124.6075, source="auto"),
+                db=self.db,
+                current_user=self.emp_zara,
+            )
+        with patch.object(attendance, "get_pht_now", return_value=datetime.datetime(2026, 11, 30, 17, 15)):
+            attendance.attendance_presence_ping(
+                attendance.PresencePingRequest(latitude=11.0065, longitude=124.6075, source="auto"),
+                db=self.db,
+                current_user=self.emp_zara,
+            )
+
+        # Scheduler tick at 6:20 PM PHT closes open record using last_seen_at (5:15 PM)
+        with patch.object(attendance, "get_pht_now", return_value=datetime.datetime(2026, 11, 30, 18, 20)):
+            fin = finalize_daily_campus_presence(self.db)
+        self.assertEqual(fin["finalized_count"], 1)
+
+        log = self.db.query(models.AttendanceLog).filter_by(user_id=self.emp_zara.id).first()
+        self.assertEqual(log.time_out, datetime.datetime(2026, 11, 30, 17, 15))
+        self.assertEqual(log.presence_state, "off_campus")
+        self.assertIsNone(log.last_latitude)
+        self.assertEqual(log.undertime_minutes, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

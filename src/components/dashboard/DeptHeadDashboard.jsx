@@ -248,16 +248,16 @@ export default function DeptHeadDashboard({
           title="Click to monitor subordinate arrival, verify daily accomplishment (DAR), and review requests"
         >
           <div className="stat-top">
-            <span className="stat-label">Attendance &amp; Requests</span>
+            <span className="stat-label">Presence &amp; Requests</span>
             <span className="stat-icon">
               <Clock size={18} />
             </span>
           </div>
           <div className="stat-value" style={{ fontSize: '22px' }}>
-            Staff Attendance Radar
+            Campus Presence Radar
           </div>
           <div className="stat-sub" style={{ color: 'var(--brand-700)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-            <span>Check arrival, DAR &amp; requests</span>
+            <span>Live campus map, DAR &amp; requests</span>
             <ArrowRight size={14} />
           </div>
         </div>

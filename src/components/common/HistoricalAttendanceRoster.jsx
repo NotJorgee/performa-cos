@@ -181,12 +181,11 @@ export default function HistoricalAttendanceRoster({
     if (!matchesSearch) return false;
 
     if (statusFilter === 'ALL') return true;
-    if (statusFilter === 'on_time') return item.badge_type === 'on_time';
+    if (statusFilter === 'on_time') return item.badge_type === 'on_time' || item.badge_type === 'off_campus';
     if (statusFilter === 'late') return item.badge_type === 'late';
-    if (statusFilter === 'undertime') return item.badge_type === 'undertime';
     if (statusFilter === 'leave') return item.badge_type === 'leave';
     if (statusFilter === 'holiday') return item.badge_type === 'holiday';
-    if (statusFilter === 'holiday_duty') return item.badge_type === 'holiday_duty';
+    if (statusFilter === 'holiday_duty') return item.badge_type === 'holiday_duty' || item.badge_type === 'overtime';
     if (statusFilter === 'pending') return item.badge_type === 'pending';
     return true;
   });
@@ -327,7 +326,7 @@ export default function HistoricalAttendanceRoster({
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
               <Calendar size={18} color="var(--brand-700)" />
               <h2 style={{ fontSize: '16.5px', fontWeight: 800, margin: 0, color: 'var(--ink-900)' }}>
-                Department Attendance Roster — {rosterData?.date || selectedDate}
+                Department Campus Presence Log — {rosterData?.date || selectedDate}
               </h2>
               {rosterData?.is_holiday && (
                 <span
@@ -355,13 +354,12 @@ export default function HistoricalAttendanceRoster({
               style={{ width: '150px', height: '34px', padding: '0 10px', fontSize: '12.5px', cursor: 'pointer', flexShrink: 0 }}
             >
               <option value="ALL">All Statuses</option>
-              <option value="on_time">Present (On-Time)</option>
+              <option value="on_time">Present / On-Time</option>
               <option value="late">Late Arrivals</option>
-              <option value="undertime">Undertime</option>
-              <option value="leave">Excused / Offset / OB</option>
+              <option value="leave">OB / Offset / Excused</option>
               <option value="holiday">Official Holiday</option>
               <option value="holiday_duty">Make-Up / Holiday Duty</option>
-              <option value="pending">Not Timed In</option>
+              <option value="pending">Not Detected</option>
             </select>
 
             <div style={{ position: 'relative', width: '220px', flexShrink: 0 }}>
@@ -540,17 +538,15 @@ export default function HistoricalAttendanceRoster({
                     <td>
                       <span
                         className={`badge ${
-                          sub.badge_type === 'on_time'
+                          sub.badge_type === 'on_time' || sub.badge_type === 'off_campus'
                             ? 'badge-completed'
                             : sub.badge_type === 'late'
                             ? 'badge-archived'
-                            : sub.badge_type === 'undertime'
-                            ? 'badge-pending'
                             : sub.badge_type === 'leave'
                             ? 'badge-active'
                             : sub.badge_type === 'holiday'
                             ? 'badge-pending'
-                            : sub.badge_type === 'holiday_duty'
+                            : sub.badge_type === 'holiday_duty' || sub.badge_type === 'overtime'
                             ? 'badge-active'
                             : 'badge-inactive'
                         }`}

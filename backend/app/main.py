@@ -109,6 +109,17 @@ async def startup_event():
     except Exception as e:
         print(f"[startup] leave_request columns migration check: {e}")
     try:
+        with engine.connect() as conn:
+            conn.execute(text("ALTER TABLE attendance_log ADD COLUMN IF NOT EXISTS presence_state VARCHAR(30) DEFAULT 'not_detected';"))
+            conn.execute(text("ALTER TABLE attendance_log ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMP;"))
+            conn.execute(text("ALTER TABLE attendance_log ADD COLUMN IF NOT EXISTS last_latitude FLOAT;"))
+            conn.execute(text("ALTER TABLE attendance_log ADD COLUMN IF NOT EXISTS last_longitude FLOAT;"))
+            conn.execute(text("ALTER TABLE attendance_log ADD COLUMN IF NOT EXISTS last_accuracy FLOAT;"))
+            conn.execute(text("ALTER TABLE attendance_log ADD COLUMN IF NOT EXISTS presence_source VARCHAR(30) DEFAULT 'auto';"))
+            conn.commit()
+    except Exception as e:
+        print(f"[startup] attendance_log presence columns migration check: {e}")
+    try:
         ensure_buckets_exist()
     except Exception as e:
         print(f"[startup] Storage bucket check failed: {e}")

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../services/api.dart';
+import '../services/presence_service.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import '../utils/format.dart';
@@ -49,6 +50,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   final _reason = TextEditingController();
   bool _submittingLeave = false;
   bool _initialized = false;
+  PresencePermissionStatus? _perms;
 
   bool get _isWeekendMakeup => _start != null && (_start!.weekday == DateTime.saturday || _start!.weekday == DateTime.sunday);
   bool get _isNonWorkingMakeup => _isWeekendMakeup || (_selectedDateHoliday?['is_work_suspended'] == true);
@@ -87,7 +89,26 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     _today = _state.cache[_todayKey] as Map<String, dynamic>?;
     _leaves = (_state.cache[_leavesKey] as List<Map<String, dynamic>>?) ?? [];
     _loadToday(silent: _today != null);
+    _checkPerms();
     if (_tab == 'leaves') _loadLeaves();
+  }
+
+  Future<void> _checkPerms() async {
+    final p = await PresenceService.instance.checkPermissions();
+    if (mounted) setState(() => _perms = p);
+  }
+
+  Future<void> _enableBackgroundPresence() async {
+    final p = await PresenceService.instance.requestPermissionsAndStart();
+    if (!mounted) return;
+    setState(() => _perms = p);
+    if (p.isFullyReady) {
+      showToast(context, 'Auto Campus Presence monitoring is enabled.');
+    } else if (!p.locationEnabled) {
+      showToast(context, 'Please enable device GPS / Location services.', error: true);
+    } else if (!p.backgroundGranted) {
+      showToast(context, 'Select "Allow all the time" in Location settings for background checks.', error: true);
+    }
   }
 
   @override
@@ -113,6 +134,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     try {
       final res = await Api.instance.attendanceToday();
       _state.cache[_todayKey] = res;
+      await PresenceService.instance.syncTodayStatus(res);
       if (mounted) setState(() => _today = res);
     } catch (_) {
     } finally {
@@ -139,26 +161,12 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     } catch (_) {}
   }
 
-  Future<void> _punch(bool timeIn) async {
-    final confirmed = await showConfirmDialog(
-      context,
-      title: timeIn ? 'Confirm Attendance Clock-In' : 'Confirm Attendance Clock-Out',
-      message: timeIn
-          ? 'Record your attendance time-in for today? Your live GPS coordinates will be verified against the EVSU campus perimeter.'
-          : 'Record your attendance time-out for today? Please ensure your Daily Accomplishment Report for today has been submitted.',
-      confirmText: timeIn ? 'Clock In' : 'Clock Out',
-      cancelText: 'Cancel',
-      variant: 'brand',
-      icon: timeIn ? Icons.check_circle_outline : Icons.schedule,
-    );
-    if (!confirmed) return;
-
+  Future<void> _verifyPresenceNow() async {
     setState(() {
       _punching = true;
-      _punchAction = timeIn ? 'locating_in' : 'locating_out';
+      _punchAction = 'locating_in';
     });
     try {
-      // Automatically acquire fresh satellite GPS coordinates on-demand
       LocationFix fix;
       try {
         fix = await getCurrentLocation();
@@ -173,21 +181,71 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         return;
       }
 
-      setState(() => _punchAction = timeIn ? 'saving_in' : 'saving_out');
-
-      final res = timeIn
-          ? await Api.instance.timeIn(fix.latitude, fix.longitude, accuracy: fix.accuracy)
-          : await Api.instance.timeOut(fix.latitude, fix.longitude, accuracy: fix.accuracy);
+      setState(() => _punchAction = 'saving_in');
+      final res = await Api.instance.presencePing(
+        fix.latitude,
+        fix.longitude,
+        accuracy: fix.accuracy,
+        source: 'manual',
+      );
+      await PresenceService.instance.recordManualPingOutcome(res);
 
       if (!mounted) return;
-      showToast(context, (res is Map ? res['message'] : null)?.toString() ?? 'Punch recorded successfully!');
+      final stateStr = (res['status'] ?? '').toString();
+      final site = (res['geofence_site'] ?? 'EVSU Campus').toString();
+      final dist = res['distance_meters'];
+      final msg = stateStr == 'on_campus'
+          ? 'Presence verified On Campus ($site).'
+          : (res['message']?.toString() ?? 'Checked: currently Off Campus (${dist ?? ''}m from $site).');
+      showToast(context, msg);
       for (final p in ['emp_att_today_', 'emp_dtr_', 'dtr_logs_', 'emp_dashboard_metrics_']) {
         _state.invalidateCache(p);
       }
       await _loadToday();
     } catch (e) {
       if (mounted) {
-        showToast(context, e.toString().isEmpty ? 'Failed to record attendance punch.' : e.toString(), error: true);
+        showToast(context, e.toString().isEmpty ? 'Failed to verify campus presence.' : e.toString(), error: true);
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _punching = false;
+          _punchAction = null;
+        });
+      }
+    }
+  }
+
+  Future<void> _finishMakeupDuty() async {
+    final confirmed = await showConfirmDialog(
+      context,
+      title: 'Finish Make-Up Duty',
+      message:
+          'Complete your Make-Up Duty shift now and credit elapsed campus hours to your banked hours balance?',
+      confirmText: 'Finish & Credit Hours',
+      cancelText: 'Cancel',
+      variant: 'brand',
+      icon: Icons.verified_outlined,
+    );
+    if (!confirmed) return;
+
+    setState(() {
+      _punching = true;
+      _punchAction = 'locating_out';
+    });
+    try {
+      final fix = await getCurrentLocation();
+      setState(() => _punchAction = 'saving_out');
+      final res = await Api.instance.timeOut(fix.latitude, fix.longitude, accuracy: fix.accuracy);
+      if (!mounted) return;
+      showToast(context, (res is Map ? res['message'] : null)?.toString() ?? 'Make-Up Duty completed.');
+      for (final p in ['emp_att_today_', 'emp_dtr_', 'dtr_logs_', 'emp_dashboard_metrics_']) {
+        _state.invalidateCache(p);
+      }
+      await _loadToday();
+    } catch (e) {
+      if (mounted) {
+        showToast(context, e.toString().isEmpty ? 'Failed to finalize Make-Up Duty.' : e.toString(), error: true);
       }
     } finally {
       if (mounted) {
@@ -320,9 +378,9 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       },
       children: [
         PageHeader(
-          title: leaves ? 'Time & Shift Requests' : 'Daily Attendance',
-          icon: leaves ? Icons.description_outlined : Icons.schedule,
-          backLabel: leaves ? 'Back to Attendance Clock-In' : 'Back to Dashboard',
+          title: leaves ? 'Time & Shift Requests' : 'Campus Presence Monitor',
+          icon: leaves ? Icons.description_outlined : Icons.location_on_outlined,
+          backLabel: leaves ? 'Back to Campus Presence' : 'Back to Dashboard',
           onBack: leaves ? () => _switchTab('dtr') : () => state.navigate('dashboard'),
         ),
         if (!leaves) ..._buildDtr(state) else ..._buildLeaves(state),
@@ -333,21 +391,32 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   List<Widget> _buildDtr(AppState state) {
     final t = _today;
     final status = t?['status']?.toString();
+    final presenceState = (t?['presence_state'] ?? 'not_detected').toString();
     final onLeave = t?['on_approved_leave'] == true;
-    final tone = switch (status) {
-      'ON_TIME' => 'completed',
-      'LATE' => 'archived',
-      'UNDERTIME' => 'pending',
-      'OVERTIME' => 'active',
-      'Make-Up Duty' => 'active',
-      _ => onLeave ? 'active' : 'inactive',
+    final hasApprovedMakeup = t?['has_approved_makeup_duty'] == true;
+    final monWin = (t?['monitoring_window'] is Map) ? Map<String, dynamic>.from(t!['monitoring_window'] as Map) : null;
+    final windowLabel = (monWin?['window_label'] ?? (hasApprovedMakeup ? '6:00 AM – 10:00 PM' : '6:00 AM – 6:00 PM')).toString();
+    final monitorActiveNow = monWin?['is_active'] == true;
+    final displayPresenceBadge = onLeave
+        ? (status ?? 'EXCUSED')
+        : presenceState == 'on_campus'
+            ? (t?['signal_stale'] == true ? 'SIGNAL STALE' : 'ON CAMPUS')
+            : presenceState == 'off_campus'
+                ? 'OFF CAMPUS'
+                : (t?['is_work_suspended'] == true ? (status ?? 'HOLIDAY') : 'NOT DETECTED');
+
+    final tone = switch (displayPresenceBadge) {
+      'ON CAMPUS' => 'completed',
+      'SIGNAL STALE' => 'archived',
+      'OFF CAMPUS' => 'inactive',
+      _ => onLeave ? 'active' : 'pending',
     };
     final timedIn = t?['has_timed_in'] == true;
     final timedOut = t?['has_timed_out'] == true;
     final isContractActive = t == null ? true : t['is_contract_active'] != false;
     final contractState = (t?['contract_state'] ?? 'ACTIVE').toString();
     final contractGateMsg = (t?['contract_gate_message'] ??
-            'Attendance punching is locked until your official contract is active.')
+            'Campus presence monitoring is locked until your official contract is active.')
         .toString();
     final isExpired = contractState == 'EXPIRED';
 
@@ -357,7 +426,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                 style: const TextStyle(
                     color: AppColors.ink500, fontSize: 11.5, fontWeight: FontWeight.w700, letterSpacing: 0.5)),
             const SizedBox(height: 4),
-            Text(value, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+            Text(value, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
             ...notes,
           ]),
         );
@@ -365,32 +434,66 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     Text note(String s, Color c) => Text(s, style: TextStyle(fontSize: 11.5, color: c, fontWeight: FontWeight.w600));
 
     return [
+      if (_perms != null && !_perms!.isFullyReady)
+        AppCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.gps_fixed, color: AppColors.amber700, size: 20),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      'Enable Background Campus Detection',
+                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              const MutedText(
+                'Grant "Allow all the time" location access so Performa-COS can verify your campus presence automatically every 5 minutes during duty hours (6:00 AM – 6:00 PM PHT).',
+                size: 12.5,
+              ),
+              const SizedBox(height: 10),
+              ElevatedButton.icon(
+                onPressed: _enableBackgroundPresence,
+                icon: const Icon(Icons.verified_user_outlined, size: 17),
+                label: const Text('Enable Always-Allow Location'),
+              ),
+            ],
+          ),
+        ),
       AppCard(
         padding: const EdgeInsets.all(20),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Icon(Icons.schedule, color: AppColors.brand700, size: 22),
+            const Icon(Icons.location_on_outlined, color: AppColors.brand700, size: 22),
             const SizedBox(width: 8),
             const Expanded(
-              child: Text("Today's Attendance Status", style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+              child: Text("Today's Campus Presence", style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
             ),
             if (_loadingToday)
               const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
             else
-              StatusBadge.tone(status ?? 'PENDING PUNCH', tone),
+              StatusBadge.tone(displayPresenceBadge, tone),
           ]),
           const SizedBox(height: 8),
           Text('${DateFormat('MMMM dd, yyyy').format(_now)} (${DateFormat('EEEE').format(_now)})',
               style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700)),
           const SizedBox(height: 2),
           Text.rich(TextSpan(children: [
-            const TextSpan(text: 'Server Time: ', style: TextStyle(color: AppColors.ink700, fontSize: 14)),
+            const TextSpan(text: 'Monitor Window: ', style: TextStyle(color: AppColors.ink700, fontSize: 13.5)),
             TextSpan(
-                text: DateFormat('hh:mm:ss a').format(_now),
-                style: const TextStyle(
-                    color: AppColors.brand700, fontFamily: 'monospace', fontSize: 18, fontWeight: FontWeight.w800)),
+                text: '$windowLabel PHT (${monitorActiveNow ? 'Active · 5m check' : 'Standby'})',
+                style: TextStyle(
+                    color: monitorActiveNow ? AppColors.green700 : AppColors.ink700,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700)),
           ])),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
           if (!isContractActive) ...[
             Container(
               padding: const EdgeInsets.all(14),
@@ -410,10 +513,10 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                       children: [
                         Text(
                           isExpired
-                              ? 'Contract Expired - Attendance Paused'
+                              ? 'Contract Expired - Monitoring Paused'
                               : contractState == 'NOT_STARTED'
                                   ? 'Contract Term Has Not Started Yet'
-                                  : 'Pending Contract Assignment - Attendance Locked',
+                                  : 'Pending Contract Assignment - Monitoring Paused',
                           style: TextStyle(
                             fontWeight: FontWeight.w700,
                             fontSize: 13.5,
@@ -445,28 +548,30 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                 border: Border.all(color: AppColors.line)),
             child: Column(children: [
               Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                timeBlock('TIME IN', '${t?['time_in'] ?? '—'}', [
-                  if (t?['is_early'] == true) note('Credited: ${t?['credited_time_in']} (Early Arrival)', AppColors.brand700),
-                  if (((t?['minutes_late'] as num?) ?? 0) > 0) note('Late by ${t?['minutes_late']} min(s)', AppColors.red600),
+                timeBlock('FIRST DETECTED', '${t?['time_in'] ?? '—'}', [
+                  if (((t?['minutes_late'] as num?) ?? 0) > 0)
+                    note('After grace (+${t?['minutes_late']} min)', AppColors.amber700),
                 ]),
                 const SizedBox(width: 12),
-                timeBlock('TIME OUT', '${t?['time_out'] ?? '—'}', [
-                  if (((t?['undertime_minutes'] as num?) ?? 0) > 0)
-                    note('Undertime: ${t?['undertime_minutes']} min(s)', AppColors.amber600),
+                timeBlock('LAST SIGNAL', '${t?['last_seen_at'] ?? t?['time_out'] ?? '—'}', [
+                  if (t?['has_timed_out'] == true)
+                    note('Ended at ${t?['time_out']}', AppColors.ink500),
                   if (((t?['overtime_hours'] as num?) ?? 0) > 0)
                     note(
-                      'Extra / Make-Up: ${t?['overtime_hours']} hr(s)${((t?['makeup_credited_hours'] as num?) ?? 0) > 0 ? ' (+${t?['makeup_credited_hours']}h @ ${t?['makeup_rate'] ?? 1}x)' : ''}',
+                      'Make-Up: ${t?['overtime_hours']} hr(s)${((t?['makeup_credited_hours'] as num?) ?? 0) > 0 ? ' (+${t?['makeup_credited_hours']}h @ ${t?['makeup_rate'] ?? 1}x)' : ''}',
                       AppColors.green600,
                     ),
                 ]),
               ]),
               const Divider(height: 24),
               Row(children: [
-                timeBlock('GEOFENCE PERIMETER', timedIn ? '${t?['geofence_site'] ?? 'EVSU Campus Perimeter'}' : '—', [
-                  if (timedIn && t?['in_latitude'] is num)
-                    MutedText(
-                        '${(t!['in_latitude'] as num).toStringAsFixed(4)}, ${(t['in_longitude'] as num).toStringAsFixed(4)}',
-                        size: 11.5),
+                timeBlock('CAMPUS SITE', timedIn ? '${t?['geofence_site'] ?? 'EVSU Campus'}' : '—', [
+                  MutedText(
+                    presenceState == 'off_campus'
+                        ? 'Off-campus GPS hidden (RA 10173)'
+                        : 'Supplementary presence radar (not biometric DTR)',
+                    size: 11.5,
+                  ),
                 ]),
               ]),
             ]),
@@ -477,10 +582,10 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
               child: SizedBox(
                 height: 50,
                 child: ElevatedButton(
-                  onPressed: _punching || timedIn || !isContractActive ? null : () => _punch(true),
+                  onPressed: _punching || !isContractActive ? null : _verifyPresenceNow,
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: (timedIn || !isContractActive) ? const Color(0xFFE2E8F0) : AppColors.brand700,
-                    foregroundColor: (timedIn || !isContractActive) ? const Color(0xFF94A3B8) : Colors.white,
+                    backgroundColor: !isContractActive ? const Color(0xFFE2E8F0) : AppColors.brand700,
+                    foregroundColor: !isContractActive ? const Color(0xFF94A3B8) : Colors.white,
                     disabledBackgroundColor: const Color(0xFFE2E8F0),
                     disabledForegroundColor: const Color(0xFF94A3B8),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -497,66 +602,18 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                         ),
                         const SizedBox(width: 8),
                       ] else ...[
-                        const Icon(Icons.check_circle_outline, size: 18),
+                        const Icon(Icons.my_location, size: 18),
                         const SizedBox(width: 8),
                       ],
                       Flexible(
                         child: Text(
-                          timedIn
-                              ? 'Timed In'
-                              : !isContractActive
-                                  ? (isExpired ? 'Contract Expired' : 'Awaiting Contract')
-                                  : _punchAction == 'locating_in'
-                                      ? 'Acquiring GPS...'
-                                      : _punchAction == 'saving_in'
-                                          ? 'Recording Punch...'
-                                          : 'Clock In',
-                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: SizedBox(
-                height: 50,
-                child: ElevatedButton(
-                  onPressed: _punching || !timedIn || timedOut ? null : () => _punch(false),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: (!timedIn || timedOut) ? const Color(0xFFE2E8F0) : const Color(0xFF1E293B),
-                    foregroundColor: (!timedIn || timedOut) ? const Color(0xFF94A3B8) : Colors.white,
-                    disabledBackgroundColor: const Color(0xFFE2E8F0),
-                    disabledForegroundColor: const Color(0xFF94A3B8),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                    elevation: 0,
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      if (_punchAction == 'locating_out' || _punchAction == 'saving_out') ...[
-                        const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                        ),
-                        const SizedBox(width: 8),
-                      ] else ...[
-                        const Icon(Icons.schedule, size: 18),
-                        const SizedBox(width: 8),
-                      ],
-                      Flexible(
-                        child: Text(
-                          timedOut
-                              ? 'Timed Out'
-                              : _punchAction == 'locating_out'
+                          !isContractActive
+                              ? (isExpired ? 'Contract Expired' : 'Awaiting Contract')
+                              : _punchAction == 'locating_in'
                                   ? 'Acquiring GPS...'
-                                  : _punchAction == 'saving_out'
-                                      ? 'Recording Punch...'
-                                      : 'Clock Out',
+                                  : _punchAction == 'saving_in'
+                                      ? 'Verifying...'
+                                      : 'Verify Presence Now',
                           style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -566,6 +623,48 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                 ),
               ),
             ),
+            if (hasApprovedMakeup && timedIn && !timedOut) ...[
+              const SizedBox(width: 12),
+              Expanded(
+                child: SizedBox(
+                  height: 50,
+                  child: ElevatedButton(
+                    onPressed: _punching ? null : _finishMakeupDuty,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF1E293B),
+                      foregroundColor: Colors.white,
+                      disabledBackgroundColor: const Color(0xFFE2E8F0),
+                      disabledForegroundColor: const Color(0xFF94A3B8),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      elevation: 0,
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        if (_punchAction == 'locating_out' || _punchAction == 'saving_out') ...[
+                          const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          ),
+                          const SizedBox(width: 8),
+                        ] else ...[
+                          const Icon(Icons.verified_outlined, size: 18),
+                          const SizedBox(width: 8),
+                        ],
+                        const Flexible(
+                          child: Text(
+                            'Finish Make-Up',
+                            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ]),
         ]),
       ),
@@ -577,7 +676,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       ),
       _ActionCard(
         icon: Icons.calendar_month_outlined,
-        title: 'View Full Attendance Records',
+        title: 'View Presence History',
         link: 'Open Records',
         onTap: () => state.navigate('attendance_logs'),
       ),

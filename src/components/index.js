@@ -15,6 +15,8 @@ export { default as OfficialRatingSheetModal } from './common/OfficialRatingShee
 export { default as FastTrackModal } from './common/FastTrackModal';
 export { default as ConfirmModal } from './common/ConfirmModal';
 export { default as CampusGeofence } from './common/CampusGeofence';
+export { default as CosMobileRequiredCover } from './common/CosMobileRequiredCover';
+export { default as LivePresenceMapRoster } from './common/LivePresenceMapRoster';
 export { default as AiPerformanceAnalysis } from './common/AiPerformanceAnalysis';
 export { default as HistoricalAttendanceRoster } from './common/HistoricalAttendanceRoster';
 export { default as PunchLocationModal } from './common/PunchLocationModal';

@@ -119,16 +119,16 @@ export default function HRDashboard({
           title="Click to view live campus attendance headcount, department roll call, and campus leaves"
         >
           <div className="stat-top">
-            <span className="stat-label">Attendance</span>
+            <span className="stat-label">Campus Presence</span>
             <span className="stat-icon">
               <Building2 size={18} />
             </span>
           </div>
           <div className="stat-value" style={{ fontSize: '22px' }}>
-            Campus Attendance
+            Campus Presence Map
           </div>
           <div className="stat-sub" style={{ color: 'var(--brand-700)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-            <span>Live roll call &amp; leave radar</span>
+            <span>Live campus map &amp; request log</span>
             <ArrowRight size={14} />
           </div>
         </div>

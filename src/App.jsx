@@ -9,6 +9,7 @@ import {
   ResetNewPassword,
   ProfileSettings,
   CampusGeofence,
+  CosMobileRequiredCover,
   LoadingBuffer,
   // COS Employee GUI Modules (SRS Section 8.1)
   EmployeeDashboard,
@@ -499,6 +500,16 @@ export default function App() {
   }
 
   // 2. Authenticated System Shell (SRS Section 8.1)
+  // Cover COS Employee web views with mobile-only Android APK download + QR prompt
+  if (currentUser.role === 'COS Employee') {
+    return (
+      <CosMobileRequiredCover
+        currentUser={currentUser}
+        onLogout={handleLogout}
+      />
+    );
+  }
+
   return (
     <AppLayout
       currentUser={currentUser}

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../services/api.dart';
+import '../services/presence_service.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import '../utils/format.dart';
@@ -51,6 +52,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         try {
           final t = await Api.instance.attendanceToday();
           state.cache[_todayKey] = t;
+          await PresenceService.instance.syncTodayStatus(t);
           if (mounted) setState(() => _today = t);
         } catch (_) {}
       }(),
@@ -83,13 +85,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
     String attendanceText() {
       final t = _today;
       if (t == null) return 'Checking status...';
-      if (t['has_timed_out'] == true) return 'Timed Out (${t['time_out']})';
-      if (t['has_timed_in'] == true) return 'Timed In (${t['time_in']})';
+      final pState = (t['presence_state'] ?? '').toString();
       if (t['on_approved_leave'] == true) return '${t['status'] ?? t['leave_type']}';
       if (t['is_contract_active'] == false) {
         return t['contract_state'] == 'EXPIRED' ? 'Contract Expired' : 'Awaiting Contract';
       }
-      return 'Pending Clock-In';
+      if (pState == 'on_campus') {
+        return t['time_in'] != null ? 'On Campus (${t['time_in']})' : 'On Campus';
+      }
+      if (t['has_timed_out'] == true) return 'Off Campus (Ended ${t['time_out']})';
+      if (pState == 'off_campus' && t['has_timed_in'] == true) {
+        return t['last_seen_at'] != null ? 'Off Campus (Last ${t['last_seen_at']})' : 'Off Campus';
+      }
+      return 'Not Yet Detected';
     }
 
     return PageBody(
@@ -197,13 +205,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
               onTap: () => state.navigate('contract_status'),
             ),
             _StatCard(
-              label: 'Attendance',
-              icon: Icons.check_circle_outline,
+              label: 'Campus Presence',
+              icon: Icons.location_on_outlined,
               iconColor: AppColors.brand700,
               value: _today == null ? null : attendanceText(),
-              valueColor: _today?['has_timed_in'] == true ? AppColors.green700 : AppColors.amber600,
-              valueSize: 19,
-              linkText: 'Clock In / Out & Shift Requests',
+              valueColor: _today?['presence_state'] == 'on_campus'
+                  ? AppColors.green700
+                  : (_today?['has_timed_in'] == true ? AppColors.ink700 : AppColors.amber600),
+              valueSize: 18,
+              linkText: 'Presence & Shift Requests',
               onTap: () => state.navigate('employee_attendance'),
             ),
             _StatCard(

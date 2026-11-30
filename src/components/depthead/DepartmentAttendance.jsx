@@ -16,6 +16,7 @@ import {
 import api from '../../services/api';
 import Toast from '../common/Toast';
 import HistoricalAttendanceRoster from '../common/HistoricalAttendanceRoster';
+import LivePresenceMapRoster from '../common/LivePresenceMapRoster';
 import PredictiveTextarea from '../common/PredictiveTextarea';
 import PunchLocationModal from '../common/PunchLocationModal';
 import RequestTimelineFilterBar from '../common/RequestTimelineFilterBar';
@@ -215,9 +216,12 @@ export default function DepartmentAttendance({ currentUser, onBack = null, initi
       {/* Header */}
       <div className="flex-between" style={{ marginBottom: '22px' }}>
         <div>
-          <h1 style={{ margin: '0 0 6px', display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <Users size={28} color="var(--brand-700)" /> Subordinate Daily Monitoring
+          <h1 style={{ margin: '0 0 4px', display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <Users size={28} color="var(--brand-700)" /> Department Campus Presence Radar
           </h1>
+          <div className="muted" style={{ fontSize: '12.5px' }}>
+            Supplementary work-hours presence monitor (6:00 AM – 6:00 PM PHT &bull; Shift grace buffer 7:20 / 8:20 AM &bull; Does not replace biometric DTR)
+          </div>
           {supervisedDepts.length > 1 && (
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '6px' }}>
               <span style={{ fontSize: '12px', color: 'var(--ink-500)', fontWeight: 600 }}>Department:</span>
@@ -331,64 +335,16 @@ export default function DepartmentAttendance({ currentUser, onBack = null, initi
         </button>
       </div>
 
-      {/* TAB 1: LIVE ATTENDANCE RADAR */}
+      {/* TAB 1: LIVE CAMPUS PRESENCE MAP & ROSTER */}
       {activeTab === 'radar' && (
-        <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
-          <div
-            style={{
-              padding: '16px 20px',
-              borderBottom: '1px solid var(--line)',
-              background: '#fff',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              flexWrap: 'wrap',
-              gap: '12px',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-              <div className="card-title" style={{ margin: 0 }}>
-                Today's Department Attendance Roster ({rosterData?.date})
-              </div>
-              {rosterData?.is_holiday && (
-                <span
-                  className="badge"
-                  style={{
-                    background: '#fef3c7',
-                    color: '#92400e',
-                    border: '1px solid #fde68a',
-                    fontSize: '11px',
-                    fontWeight: 700,
-                  }}
-                >
-                  {rosterData.holiday_name}
-                </span>
-              )}
-            </div>
-
-            <div style={{ position: 'relative', width: '260px' }}>
-              <Search
-                size={15}
-                color="#94a3b8"
-                style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)' }}
-              />
-              <input
-                type="text"
-                placeholder="Search subordinate..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="form-control"
-                style={{ width: '100%', paddingLeft: '32px', fontSize: '13px' }}
-              />
-            </div>
-          </div>
-
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
           {rosterData?.is_holiday && (
             <div
+              className="card"
               style={{
-                padding: '12px 20px',
+                padding: '12px 18px',
                 background: '#fffbeb',
-                borderBottom: '1px solid #fef3c7',
+                border: '1px solid #fde68a',
                 display: 'flex',
                 alignItems: 'center',
                 gap: '10px',
@@ -409,212 +365,11 @@ export default function DepartmentAttendance({ currentUser, onBack = null, initi
             </div>
           )}
 
-          <div style={{ overflowX: 'auto' }}>
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Employee Name</th>
-                  <th>Time In</th>
-                  <th>Time Out</th>
-                  <th>Presence Status</th>
-                  <th>Campus Site</th>
-                  <th>Today's DAR</th>
-                </tr>
-              </thead>
-              <tbody>
-                {isLoading ? (
-                  <tr>
-                    <td colSpan={6} style={{ textAlign: 'center', padding: '32px' }}>
-                      Loading roster...
-                    </td>
-                  </tr>
-                ) : filteredRoster.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} style={{ textAlign: 'center', padding: '32px', color: '#64748b' }}>
-                      No subordinates found in this department.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredRoster.map((sub) => (
-                    <tr key={sub.id}>
-                      <td>
-                        <div style={{ fontWeight: 600, fontSize: '13.5px', color: 'var(--ink-900)' }}>
-                          {sub.name}
-                        </div>
-                        <div className="muted" style={{ fontSize: '11.5px' }}>
-                          {sub.employee_id_number} &bull; {sub.job_title}
-                        </div>
-                      </td>
-                      <td>
-                        {sub.time_in !== '—' ? (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setSelectedPunchMap({
-                                punchType: 'time_in',
-                                employeeName: sub.name,
-                                employeeId: sub.employee_id_number,
-                                jobTitle: sub.job_title,
-                                department: rosterData?.department || (typeof currentUser?.department === 'object' ? currentUser?.department?.name : currentUser?.department),
-                                time: sub.time_in,
-                                date: rosterData?.date,
-                                latitude: sub.in_latitude,
-                                longitude: sub.in_longitude,
-                                geofenceSite: sub.geofence_site,
-                              })
-                            }
-                            title="Click to view Time In GPS location on map"
-                            style={{
-                              background: 'none',
-                              border: 'none',
-                              padding: 0,
-                              margin: 0,
-                              cursor: 'pointer',
-                              textAlign: 'left',
-                              fontFamily: 'inherit',
-                              color: 'inherit',
-                            }}
-                          >
-                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '13px', fontWeight: 700, color: '#15803d' }}>
-                              <MapPin size={13} style={{ flexShrink: 0 }} />
-                              <span>{sub.time_in}</span>
-                            </div>
-                            {sub.is_early && (
-                              <div style={{ fontSize: '11px', color: 'var(--brand-700)', fontWeight: 600 }}>
-                                Credited: {sub.credited_time_in}
-                              </div>
-                            )}
-                          </button>
-                        ) : (
-                          <span style={{ fontSize: '13px', color: 'var(--ink-400)' }}>—</span>
-                        )}
-                      </td>
-                      <td>
-                        {sub.time_out !== '—' ? (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setSelectedPunchMap({
-                                punchType: 'time_out',
-                                employeeName: sub.name,
-                                employeeId: sub.employee_id_number,
-                                jobTitle: sub.job_title,
-                                department: rosterData?.department || (typeof currentUser?.department === 'object' ? currentUser?.department?.name : currentUser?.department),
-                                time: sub.time_out,
-                                date: rosterData?.date,
-                                latitude: sub.out_latitude,
-                                longitude: sub.out_longitude,
-                                geofenceSite: sub.geofence_site,
-                              })
-                            }
-                            title="Click to view Time Out GPS location on map"
-                            style={{
-                              background: 'none',
-                              border: 'none',
-                              padding: 0,
-                              margin: 0,
-                              cursor: 'pointer',
-                              textAlign: 'left',
-                              fontFamily: 'inherit',
-                              color: 'inherit',
-                            }}
-                          >
-                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '13px', fontWeight: 700, color: 'var(--brand-700)' }}>
-                              <MapPin size={13} style={{ flexShrink: 0 }} />
-                              <span>{sub.time_out}</span>
-                            </div>
-                          </button>
-                        ) : (
-                          <span style={{ fontSize: '13px', color: 'var(--ink-400)' }}>—</span>
-                        )}
-                      </td>
-                      <td>
-                        <span
-                          className={`badge ${
-                            sub.badge_type === 'on_time'
-                              ? 'badge-completed'
-                              : sub.badge_type === 'late'
-                              ? 'badge-archived'
-                              : sub.badge_type === 'undertime'
-                              ? 'badge-pending'
-                              : sub.badge_type === 'leave'
-                              ? 'badge-active'
-                              : sub.badge_type === 'holiday'
-                              ? 'badge-pending'
-                              : sub.badge_type === 'holiday_duty'
-                              ? 'badge-active'
-                              : 'badge-inactive'
-                          }`}
-                          style={{
-                            fontSize: '11.5px',
-                            ...(sub.badge_type === 'holiday'
-                              ? { background: '#fef3c7', color: '#92400e', border: '1px solid #fde68a', fontWeight: 600 }
-                              : sub.badge_type === 'holiday_duty'
-                              ? { background: '#ede9fe', color: '#6d28d9', border: '1px solid #ddd6fe', fontWeight: 700 }
-                              : {}),
-                          }}
-                        >
-                          {sub.status}
-                        </span>
-                      </td>
-                      <td style={{ fontSize: '12.5px' }}>
-                        {sub.geofence_site && sub.geofence_site !== '—' && (sub.time_in !== '—' || sub.time_out !== '—') ? (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setSelectedPunchMap({
-                                punchType: sub.time_in !== '—' ? 'time_in' : 'time_out',
-                                employeeName: sub.name,
-                                employeeId: sub.employee_id_number,
-                                jobTitle: sub.job_title,
-                                department: rosterData?.department || (typeof currentUser?.department === 'object' ? currentUser?.department?.name : currentUser?.department),
-                                time: sub.time_in !== '—' ? sub.time_in : sub.time_out,
-                                date: rosterData?.date,
-                                latitude: sub.time_in !== '—' ? sub.in_latitude : sub.out_latitude,
-                                longitude: sub.time_in !== '—' ? sub.in_longitude : sub.out_longitude,
-                                geofenceSite: sub.geofence_site,
-                              })
-                            }
-                            title="Click to view Geofence Perimeter on map"
-                            style={{
-                              background: 'none',
-                              border: 'none',
-                              padding: 0,
-                              margin: 0,
-                              cursor: 'pointer',
-                              textAlign: 'left',
-                              fontFamily: 'inherit',
-                              color: 'var(--brand-700)',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '4px',
-                              fontWeight: 600,
-                            }}
-                          >
-                            <Building2 size={12} style={{ flexShrink: 0 }} />
-                            <span>{sub.geofence_site}</span>
-                          </button>
-                        ) : (
-                          <span style={{ color: 'var(--ink-500)' }}>{sub.geofence_site}</span>
-                        )}
-                      </td>
-                      <td>
-                        {sub.dar_submitted ? (
-                          <span style={{ fontSize: '12px', color: 'var(--green-700, #15803d)', fontWeight: 600 }}>
-                            {sub.dar_tasks_count} task(s) logged
-                          </span>
-                        ) : (
-                          <span className="muted" style={{ fontSize: '12px' }}>
-                            Not submitted
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+          <LivePresenceMapRoster
+            roster={rosterData?.roster || []}
+            loading={isLoading}
+            onRefresh={() => loadRoster(false)}
+          />
         </div>
       )}
 

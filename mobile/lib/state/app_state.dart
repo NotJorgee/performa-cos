@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 
 import '../services/api.dart';
+import '../services/presence_service.dart';
 import '../utils/format.dart';
 
 /// Authenticated COS Employee profile (mirrors buildCurrentUser in the web App.jsx).
@@ -147,6 +148,7 @@ class AppState extends ChangeNotifier {
     }
     user = CurrentUser.fromJson(stored);
     _startPolling();
+    unawaited(PresenceService.instance.startIfEligible());
     notifyListeners();
     unawaited(_revalidate());
   }
@@ -176,12 +178,14 @@ class AppState extends ChangeNotifier {
     _history.clear();
     notifications = [];
     _startPolling();
+    unawaited(PresenceService.instance.startIfEligible());
     notifyListeners();
   }
 
   Future<void> logout() async {
     _pollTimer?.cancel();
     _pollTimer = null;
+    unawaited(PresenceService.instance.stopMonitoring());
     await Api.instance.clearSession();
     cache.clear();
     user = null;

@@ -29,20 +29,21 @@ def generate_fallback_synthesis(
     Deterministic institutional performance appraisal generator.
     Serves as an offline or quota fallback guaranteeing high-quality executive synthesis.
     """
-    punctuality = attendance_stats.get("punctuality_rate", 100) if attendance_stats else 100
+    presence_rate = attendance_stats.get("campus_presence_rate", attendance_stats.get("punctuality_rate", 100)) if attendance_stats else 100
+    arrival_rate = attendance_stats.get("punctuality_rate", 100) if attendance_stats else 100
     top_domains = ", ".join(top_categories[:3]) if top_categories else "institutional operational duties"
 
     narrative = (
         f"{employee_name} has delivered consistent, documented operational contributions to the {department_name} "
         f"at Eastern Visayas State University throughout the contracted service cycle. "
-        f"With {tasks_count} verified daily accomplishment task records focused in {top_domains} "
-        f"and an exemplary {punctuality}% on-time campus attendance rating, the employee demonstrates high reliability, "
-        f"adherence to institutional standards, and strong support for university operations."
+        f"With {tasks_count} verified daily accomplishment task records focused in {top_domains}, "
+        f"a {presence_rate}% campus presence rate, and a {arrival_rate}% on-time arrival record, the employee demonstrates "
+        f"high reliability, adherence to institutional standards, and strong support for university operations."
     )
 
     strengths = [
         f"Consistent task execution across {top_domains}",
-        f"Demonstrated operational reliability with {punctuality}% punctuality rating",
+        f"Demonstrated operational reliability with {presence_rate}% verified campus presence and {arrival_rate}% on-time arrival compliance",
         "Diligent adherence to daily accomplishment logging and photographic verification protocols",
     ]
 
@@ -107,9 +108,11 @@ def generate_gemini_synthesis(
 
     tasks_text = "\n".join(sampled_tasks_desc) if sampled_tasks_desc else "Standard campus operational assignments fulfilled."
 
+    presence_rate = attendance_stats.get("campus_presence_rate", attendance_stats.get("punctuality_rate", 100)) if attendance_stats else 100
     punctuality_rate = attendance_stats.get("punctuality_rate", 100) if attendance_stats else 100
     late_days = attendance_stats.get("late_days", 0) if attendance_stats else 0
     days_logged = attendance_stats.get("total_days_logged", len(tasks)) if attendance_stats else len(tasks)
+    ob_days = attendance_stats.get("ob_days", 0) if attendance_stats else 0
 
     prompt = f"""
 You are an executive evaluator for Eastern Visayas State University (EVSU).
@@ -118,7 +121,7 @@ Review the following Contract of Service (COS) personnel performance records for
 Employee Name: {employee_name}
 Department / Office: {department_name}
 Total Verified Daily Accomplishment Reports (DAR): {len(tasks)} logged tasks
-On-Campus Attendance: {punctuality_rate}% punctuality rate, {days_logged} active day(s) logged, {late_days} late arrival(s).
+Supplementary Campus Presence Monitoring: {presence_rate}% verified campus presence, {punctuality_rate}% after-grace on-time arrival rate, {days_logged} campus day(s) logged, {late_days} late arrival(s), {ob_days} Official Business day(s).
 
 Sample Accomplished Tasks & Deliverables:
 {tasks_text}

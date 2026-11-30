@@ -405,6 +405,12 @@ class AttendanceLog(Base):
     undertime_minutes = Column(Integer, default=0)
     is_overtime = Column(Boolean, default=False)  # True for Saturday work
     overtime_hours = Column(Float, default=0.0)
+    presence_state = Column(String(30), default="not_detected")  # 'on_campus' | 'off_campus' | 'not_detected'
+    last_seen_at = Column(DateTime, nullable=True)
+    last_latitude = Column(Float, nullable=True)   # Live campus GPS; cleared on off-campus transition (RA 10173)
+    last_longitude = Column(Float, nullable=True)  # Live campus GPS; cleared on off-campus transition (RA 10173)
+    last_accuracy = Column(Float, nullable=True)
+    presence_source = Column(String(30), default="auto")  # 'auto' | 'manual'
     remarks = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
 

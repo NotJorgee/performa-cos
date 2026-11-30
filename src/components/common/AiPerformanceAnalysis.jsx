@@ -319,13 +319,17 @@ export default function AiPerformanceAnalysis({
               }}
             >
               <Clock size={17} />
-              <span>5. Attendance &amp; Punctuality Radar</span>
+              <span>5. Campus Presence Radar</span>
             </div>
             <span
               className={`badge badge-${(attendanceStats?.punctuality_rate ?? 100) >= 85 ? 'completed' : 'delayed'}`}
               style={{ fontSize: '11px', padding: '2px 8px' }}
             >
-              {attendanceStats?.punctuality_rate !== undefined ? `${attendanceStats.punctuality_rate}% On-Time` : '100% On-Time'}
+              {attendanceStats?.campus_presence_rate !== undefined
+                ? `${attendanceStats.campus_presence_rate}% Presence · ${attendanceStats?.punctuality_rate ?? 100}% On-Time`
+                : attendanceStats?.punctuality_rate !== undefined
+                ? `${attendanceStats.punctuality_rate}% On-Time`
+                : '100% On-Time'}
             </span>
           </div>
 
@@ -338,23 +342,23 @@ export default function AiPerformanceAnalysis({
             }}
           >
             <div style={{ background: '#fff', border: '1px solid var(--line)', borderRadius: '8px', padding: '10px 12px' }}>
-              <div className="muted" style={{ fontSize: '10.5px', textTransform: 'uppercase', fontWeight: 600 }}>Days Present</div>
+              <div className="muted" style={{ fontSize: '10.5px', textTransform: 'uppercase', fontWeight: 600 }}>Campus Days Logged</div>
               <div style={{ fontSize: '16px', fontWeight: 800, color: 'var(--green-700)', marginTop: '2px' }}>
                 {attendanceStats?.total_days_logged ?? attendanceStats?.on_time_days ?? 0} days
               </div>
             </div>
 
             <div style={{ background: '#fff', border: '1px solid var(--line)', borderRadius: '8px', padding: '10px 12px' }}>
-              <div className="muted" style={{ fontSize: '10.5px', textTransform: 'uppercase', fontWeight: 600 }}>Tardiness (Late)</div>
+              <div className="muted" style={{ fontSize: '10.5px', textTransform: 'uppercase', fontWeight: 600 }}>Late Arrivals</div>
               <div style={{ fontSize: '16px', fontWeight: 800, color: (attendanceStats?.late_days ?? 0) > 0 ? 'var(--amber-600)' : 'var(--ink-900)', marginTop: '2px' }}>
                 {attendanceStats?.late_days ?? 0} day(s)
               </div>
             </div>
 
             <div style={{ background: '#fff', border: '1px solid var(--line)', borderRadius: '8px', padding: '10px 12px' }}>
-              <div className="muted" style={{ fontSize: '10.5px', textTransform: 'uppercase', fontWeight: 600 }}>Approved Leaves</div>
+              <div className="muted" style={{ fontSize: '10.5px', textTransform: 'uppercase', fontWeight: 600 }}>Make-Up / OB</div>
               <div style={{ fontSize: '16px', fontWeight: 800, color: 'var(--brand-700)', marginTop: '2px' }}>
-                {attendanceStats?.total_approved_leaves ?? 0} day(s)
+                {attendanceStats?.makeup_hours_earned ?? 0}h / {attendanceStats?.ob_days ?? attendanceStats?.total_approved_leaves ?? 0}d
               </div>
             </div>
           </div>

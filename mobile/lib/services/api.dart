@@ -262,9 +262,21 @@ class Api {
     return res is List ? res : <dynamic>[];
   }
 
-  // ---------------- Attendance (DTR) ----------------
+  // ---------------- Campus Presence & Time/Shift Requests ----------------
   Future<Map<String, dynamic>> attendanceToday() async =>
       Map<String, dynamic>.from(await get('/attendance/today') as Map);
+  Future<Map<String, dynamic>> presencePing(
+    double lat,
+    double lng, {
+    double? accuracy,
+    String source = 'auto',
+  }) async =>
+      Map<String, dynamic>.from(await post('/attendance/presence-ping', {
+        'latitude': lat,
+        'longitude': lng,
+        if (accuracy != null) 'accuracy': accuracy,
+        'source': source,
+      }) as Map);
   Future<dynamic> timeIn(double lat, double lng, {double? accuracy}) =>
       post('/attendance/time-in', {'latitude': lat, 'longitude': lng, if (accuracy != null) 'accuracy': accuracy});
   Future<dynamic> timeOut(double lat, double lng, {double? accuracy}) =>

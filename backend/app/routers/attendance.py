@@ -31,6 +31,20 @@ class PunchRequest(BaseModel):
     accuracy: Optional[float] = None
 
 
+class PresencePingRequest(BaseModel):
+    latitude: float
+    longitude: float
+    accuracy: Optional[float] = None
+    source: Optional[str] = "auto"  # 'auto' | 'manual'
+
+
+PRESENCE_MONITOR_START_HOUR = 6      # 6:00 AM PHT
+PRESENCE_MONITOR_END_HOUR = 18       # 6:00 PM PHT standard weekday stop
+PRESENCE_MAKEUP_END_HOUR = 22        # 10:00 PM PHT when approved Make-Up Duty is active
+PRESENCE_LATE_BUFFER_MINUTES = 5     # 5-min GPS detection buffer (7:20 AM Maintenance / 8:20 AM Admin)
+SIGNAL_STALE_MINUTES = 20            # Flag Signal Stale if no ping > 20 mins during shift hours
+
+
 class LeaveApplyRequest(BaseModel):
     leave_type: str  # 'Make-Up Duty' | 'Use Banked Hours' | 'Official Business (OB)'
     start_date: str  # 'YYYY-MM-DD'
@@ -83,11 +97,14 @@ def get_user_shift_schedule(user: models.UserAccount, db: Session) -> dict:
             "start_hour": 7,
             "start_minute": 0,
             "grace_period_minute": 15,
+            "late_buffer_minute": PRESENCE_LATE_BUFFER_MINUTES,
             "end_hour": 17,
             "end_minute": 0,
             "official_time": "7:00 AM - 5:00 PM",
             "official_start_str": "07:00 AM",
             "grace_cutoff": "7:15 AM",
+            "presence_late_cutoff": "7:20 AM",
+            "monitor_window": "6:00 AM - 6:00 PM",
             "label": "Maintenance and Janitorial Shift",
         }
     else:
@@ -99,13 +116,97 @@ def get_user_shift_schedule(user: models.UserAccount, db: Session) -> dict:
             "start_hour": 8,
             "start_minute": 0,
             "grace_period_minute": 15,
+            "late_buffer_minute": PRESENCE_LATE_BUFFER_MINUTES,
             "end_hour": 17,
             "end_minute": 0,
             "official_time": "8:00 AM - 5:00 PM",
             "official_start_str": "08:00 AM",
             "grace_cutoff": "8:15 AM",
+            "presence_late_cutoff": "8:20 AM",
+            "monitor_window": "6:00 AM - 6:00 PM",
             "label": "Administrative & Academic Support Shift",
         }
+
+
+def _resolve_today_requests(user_id: int, target_date: datetime.date, db: Session):
+    reqs = (
+        db.query(models.LeaveRequest)
+        .filter(
+            models.LeaveRequest.user_id == user_id,
+            models.LeaveRequest.status == "APPROVED",
+            models.LeaveRequest.start_date <= target_date,
+            models.LeaveRequest.end_date >= target_date,
+        )
+        .all()
+    )
+    active_leave = next(
+        (r for r in reqs if resolve_request_kind(r.leave_type, getattr(r, "request_kind", None)) in ("USE_BANKED_HOURS", "OFFICIAL_BUSINESS", "LEGACY_LEAVE")),
+        None,
+    )
+    approved_makeup = next(
+        (r for r in reqs if resolve_request_kind(r.leave_type, getattr(r, "request_kind", None)) == "MAKEUP_DUTY"),
+        None,
+    )
+    return active_leave, approved_makeup
+
+
+def resolve_monitoring_window(
+    user: models.UserAccount,
+    today_date: datetime.date,
+    pht_now: datetime.datetime,
+    db: Session,
+    today_holiday: Optional[models.InstitutionalHoliday] = None,
+) -> dict:
+    """Computes whether automatic background presence monitoring is active right now."""
+    contract_gate = resolve_cos_contract_gate(user, today_date)
+    active_leave, approved_makeup = _resolve_today_requests(user.id, today_date, db)
+    if today_holiday is None:
+        today_holiday = (
+            db.query(models.InstitutionalHoliday)
+            .filter(models.InstitutionalHoliday.holiday_date == today_date)
+            .first()
+        )
+    is_weekend = pht_now.weekday() in (5, 6)
+    is_holiday_suspended = bool(today_holiday and today_holiday.is_work_suspended)
+    end_hour = PRESENCE_MAKEUP_END_HOUR if approved_makeup else PRESENCE_MONITOR_END_HOUR
+    now_mins = pht_now.hour * 60 + pht_now.minute
+    in_hours = (PRESENCE_MONITOR_START_HOUR * 60) <= now_mins < (end_hour * 60)
+
+    is_workday = (not is_weekend and not is_holiday_suspended) or bool(approved_makeup)
+    is_active = bool(contract_gate["is_active_contract"] and is_workday and in_hours)
+
+    return {
+        "is_active": is_active,
+        "start_hour": PRESENCE_MONITOR_START_HOUR,
+        "end_hour": end_hour,
+        "window_label": "6:00 AM - 10:00 PM (Make-Up)" if approved_makeup else "6:00 AM - 6:00 PM",
+        "is_weekend": is_weekend,
+        "is_holiday_suspended": is_holiday_suspended,
+        "has_approved_makeup": bool(approved_makeup),
+        "approved_makeup": approved_makeup,
+        "active_leave": active_leave,
+        "contract_gate": contract_gate,
+    }
+
+
+def compute_signal_stale(
+    att: Optional[models.AttendanceLog],
+    pht_now: datetime.datetime,
+    target_date: datetime.date,
+    shift: dict,
+    approved_makeup: Optional[models.LeaveRequest] = None,
+) -> bool:
+    """Flags Signal Stale (>20m without ping) only for on-campus staff during active shift hours."""
+    if target_date != pht_now.date() or not att or att.presence_state != "on_campus" or not att.last_seen_at:
+        return False
+    now_mins = pht_now.hour * 60 + pht_now.minute
+    shift_start_mins = shift["start_hour"] * 60 + shift["start_minute"]
+    shift_end_mins = shift["end_hour"] * 60 + shift["end_minute"]
+    in_shift = shift_start_mins <= now_mins <= shift_end_mins
+    in_makeup = bool(approved_makeup) and (PRESENCE_MONITOR_START_HOUR * 60) <= now_mins <= (PRESENCE_MAKEUP_END_HOUR * 60)
+    if not (in_shift or in_makeup):
+        return False
+    return (pht_now - att.last_seen_at).total_seconds() > (SIGNAL_STALE_MINUTES * 60)
 
 
 def resolve_normalized_time_in(
@@ -440,7 +541,221 @@ def resolve_cos_contract_gate(user: models.UserAccount, target_date: datetime.da
 
 
 # ---------------------------------------------------------------------------
-# Attendance Punch Endpoints (Time-In & Time-Out)
+# Automatic Campus Presence Ping Endpoint (Path 1 Mobile Engine)
+# ---------------------------------------------------------------------------
+@router.post("/presence-ping")
+def attendance_presence_ping(
+    payload: PresencePingRequest,
+    db: Session = Depends(get_db),
+    current_user: models.UserAccount = Depends(get_current_user),
+):
+    """
+    Receives transition & 30-minute heartbeat pings from the COS Android presence service
+    (or manual 'Verify Presence Now' fallback).
+    RA 10173 Privacy Guard: off-campus GPS coordinates are NEVER stored or returned;
+    transitioning off-campus immediately clears live coordinates.
+    Zero audit_logs spam on routine pings to protect Free-Tier DB quotas.
+    """
+    pht_now = get_pht_now()
+    today_date = pht_now.date()
+    shift = get_user_shift_schedule(current_user, db)
+    source = "manual" if (payload.source or "").lower() == "manual" else "auto"
+
+    win = resolve_monitoring_window(current_user, today_date, pht_now, db)
+    contract_gate = win["contract_gate"]
+    if not contract_gate["is_active_contract"]:
+        return {
+            "status": "inactive_contract",
+            "monitoring_active": False,
+            "presence_state": "not_detected",
+            "message": contract_gate["reason"],
+            "monitoring_window": {
+                "is_active": False,
+                "start_hour": win["start_hour"],
+                "end_hour": win["end_hour"],
+                "window_label": win["window_label"],
+            },
+        }
+
+    # For automated background pings outside monitoring hours/days, short-circuit gracefully
+    if source == "auto" and not win["is_active"]:
+        existing_log = (
+            db.query(models.AttendanceLog)
+            .filter(
+                models.AttendanceLog.user_id == current_user.id,
+                models.AttendanceLog.log_date == today_date,
+            )
+            .first()
+        )
+        if existing_log and existing_log.presence_state == "on_campus":
+            existing_log.presence_state = "off_campus"
+            existing_log.last_latitude = None
+            existing_log.last_longitude = None
+            existing_log.last_accuracy = None
+            db.commit()
+        return {
+            "status": "outside_monitoring_window",
+            "monitoring_active": False,
+            "presence_state": "off_campus" if (existing_log and existing_log.time_in) else "not_detected",
+            "message": "Presence monitoring is currently paused outside active duty hours.",
+            "monitoring_window": {
+                "is_active": False,
+                "start_hour": win["start_hour"],
+                "end_hour": win["end_hour"],
+                "window_label": win["window_label"],
+            },
+        }
+
+    is_inside, site_name, distance_m = verify_campus_perimeter(
+        payload.latitude, payload.longitude, db, accuracy=payload.accuracy
+    )
+
+    existing = (
+        db.query(models.AttendanceLog)
+        .filter(
+            models.AttendanceLog.user_id == current_user.id,
+            models.AttendanceLog.log_date == today_date,
+        )
+        .first()
+    )
+
+    approved_makeup = win["approved_makeup"]
+    active_leave = win["active_leave"]
+    is_ot_day = win["is_weekend"] or win["is_holiday_suspended"] or (
+        approved_makeup is not None and (pht_now.hour * 60 + pht_now.minute) >= (shift["end_hour"] * 60 + shift["end_minute"])
+    )
+
+    if is_inside:
+        if existing and existing.time_in:
+            existing.presence_state = "on_campus"
+            existing.last_seen_at = pht_now
+            existing.last_latitude = payload.latitude
+            existing.last_longitude = payload.longitude
+            existing.last_accuracy = payload.accuracy
+            existing.geofence_site_name = site_name
+            existing.is_geofence_verified = True
+            existing.presence_source = source
+            existing.undertime_minutes = 0
+            if approved_makeup and not existing.is_overtime and is_ot_day:
+                existing.is_overtime = True
+            if existing.is_overtime and existing.time_in:
+                existing.overtime_hours = max(0.0, round((pht_now - existing.time_in).total_seconds() / 3600.0, 2))
+            log_record = existing
+            transition = "heartbeat"
+        else:
+            arrival_mins = pht_now.hour * 60 + pht_now.minute
+            start_mins = shift["start_hour"] * 60 + shift["start_minute"]
+            buffer_mins = PRESENCE_LATE_BUFFER_MINUTES if source == "auto" else 0
+            grace_mins = start_mins + shift["grace_period_minute"] + buffer_mins
+
+            if is_ot_day or active_leave is not None:
+                punch_status = "OVERTIME" if is_ot_day else "ON_TIME"
+                minutes_late = 0
+            elif arrival_mins > grace_mins:
+                punch_status = "LATE"
+                minutes_late = arrival_mins - start_mins
+            else:
+                punch_status = "ON_TIME"
+                minutes_late = 0
+
+            if existing:
+                existing.time_in = pht_now
+                existing.shift_type = shift["shift_type"]
+                existing.status = punch_status
+                existing.is_geofence_verified = True
+                existing.in_latitude = payload.latitude
+                existing.in_longitude = payload.longitude
+                existing.geofence_site_name = site_name
+                existing.minutes_late = minutes_late
+                existing.undertime_minutes = 0
+                existing.is_overtime = bool(is_ot_day)
+                existing.presence_state = "on_campus"
+                existing.last_seen_at = pht_now
+                existing.last_latitude = payload.latitude
+                existing.last_longitude = payload.longitude
+                existing.last_accuracy = payload.accuracy
+                existing.presence_source = source
+                log_record = existing
+            else:
+                log_record = models.AttendanceLog(
+                    user_id=current_user.id,
+                    log_date=today_date,
+                    time_in=pht_now,
+                    shift_type=shift["shift_type"],
+                    status=punch_status,
+                    is_geofence_verified=True,
+                    in_latitude=payload.latitude,
+                    in_longitude=payload.longitude,
+                    geofence_site_name=site_name,
+                    minutes_late=minutes_late,
+                    undertime_minutes=0,
+                    is_overtime=bool(is_ot_day),
+                    presence_state="on_campus",
+                    last_seen_at=pht_now,
+                    last_latitude=payload.latitude,
+                    last_longitude=payload.longitude,
+                    last_accuracy=payload.accuracy,
+                    presence_source=source,
+                )
+                db.add(log_record)
+            transition = "entered_campus"
+
+        db.commit()
+        db.refresh(log_record)
+
+        return {
+            "status": "on_campus",
+            "transition": transition,
+            "monitoring_active": win["is_active"],
+            "presence_state": "on_campus",
+            "geofence_site": site_name,
+            "distance_meters": distance_m,
+            "first_detected_at": log_record.time_in.strftime("%I:%M %p") if log_record.time_in else None,
+            "last_seen_at": log_record.last_seen_at.strftime("%I:%M %p") if log_record.last_seen_at else None,
+            "late_arrival": log_record.status == "LATE",
+            "minutes_late": log_record.minutes_late or 0,
+            "monitoring_window": {
+                "is_active": win["is_active"],
+                "start_hour": win["start_hour"],
+                "end_hour": win["end_hour"],
+                "window_label": win["window_label"],
+                "has_approved_makeup": win["has_approved_makeup"],
+            },
+        }
+
+    # Outside campus boundaries -> RA 10173 Privacy Guard: wipe live lat/lon/accuracy immediately
+    if existing:
+        existing.presence_state = "off_campus"
+        existing.last_latitude = None
+        existing.last_longitude = None
+        existing.last_accuracy = None
+        existing.presence_source = source
+        existing.undertime_minutes = 0
+        db.commit()
+
+    return {
+        "status": "off_campus",
+        "transition": "exited_campus" if existing else "outside_campus",
+        "monitoring_active": win["is_active"],
+        "presence_state": "off_campus" if (existing and existing.time_in) else "not_detected",
+        "geofence_site": site_name,
+        "distance_meters": distance_m,
+        "first_detected_at": existing.time_in.strftime("%I:%M %p") if (existing and existing.time_in) else None,
+        "last_seen_at": existing.last_seen_at.strftime("%I:%M %p") if (existing and existing.last_seen_at) else None,
+        "late_arrival": bool(existing and existing.status == "LATE"),
+        "minutes_late": existing.minutes_late if existing else 0,
+        "monitoring_window": {
+            "is_active": win["is_active"],
+            "start_hour": win["start_hour"],
+            "end_hour": win["end_hour"],
+            "window_label": win["window_label"],
+            "has_approved_makeup": win["has_approved_makeup"],
+        },
+    }
+
+
+# ---------------------------------------------------------------------------
+# Attendance Punch Endpoints (Manual Fallback & Finish Make-Up Duty)
 # ---------------------------------------------------------------------------
 @router.post("/time-in")
 def attendance_time_in(
@@ -590,7 +905,14 @@ def attendance_time_in(
         existing.in_longitude = payload.longitude
         existing.geofence_site_name = site_name
         existing.minutes_late = minutes_late
+        existing.undertime_minutes = 0
         existing.is_overtime = is_ot
+        existing.presence_state = "on_campus"
+        existing.last_seen_at = pht_now
+        existing.last_latitude = payload.latitude
+        existing.last_longitude = payload.longitude
+        existing.last_accuracy = payload.accuracy
+        existing.presence_source = "manual"
         if payload.remarks:
             existing.remarks = payload.remarks
         log_record = existing
@@ -606,7 +928,14 @@ def attendance_time_in(
             in_longitude=payload.longitude,
             geofence_site_name=site_name,
             minutes_late=minutes_late,
+            undertime_minutes=0,
             is_overtime=is_ot,
+            presence_state="on_campus",
+            last_seen_at=pht_now,
+            last_latitude=payload.latitude,
+            last_longitude=payload.longitude,
+            last_accuracy=payload.accuracy,
+            presence_source="manual",
             remarks=payload.remarks,
         )
         db.add(log_record)
@@ -688,19 +1017,18 @@ def attendance_time_out(
     existing.time_out = pht_now
     existing.out_latitude = payload.latitude
     existing.out_longitude = payload.longitude
+    existing.last_seen_at = pht_now
+    existing.presence_state = "off_campus"
+    existing.last_latitude = None
+    existing.last_longitude = None
+    existing.last_accuracy = None
+    existing.presence_source = "manual"
+    existing.undertime_minutes = 0
 
-    # Compute undertime or overtime, and credit approved Make-Up Duty strictly after Time-Out
+    # Credit Make-Up Duty if approved, without applying DTR undertime deductions
     if existing.is_overtime:
         total_seconds = (pht_now - existing.time_in).total_seconds()
         existing.overtime_hours = max(0.0, round(total_seconds / 3600.0, 2))
-    else:
-        end_mins = shift["end_hour"] * 60 + shift["end_minute"]
-        departure_mins = pht_now.hour * 60 + pht_now.minute
-        if departure_mins < end_mins:
-            existing.undertime_minutes = end_mins - departure_mins
-            existing.status = "UNDERTIME"
-        else:
-            existing.undertime_minutes = 0
 
     credited_makeup_hours, makeup_rate = credit_makeup_duty_on_timeout(existing, pht_now, shift, db)
 
@@ -830,6 +1158,8 @@ def get_today_status(
 
     contract_gate = resolve_cos_contract_gate(current_user, today_date)
     makeup_balance = compute_makeup_balance(current_user.id, db)
+    mon_win = resolve_monitoring_window(current_user, today_date, pht_now, db, today_holiday=today_holiday)
+    sig_stale = compute_signal_stale(log, pht_now, today_date, shift, approved_makeup)
 
     return {
         "date": today_date.strftime("%B %d, %Y"),
@@ -851,6 +1181,17 @@ def get_today_status(
         "is_overtime": log.is_overtime if log else False,
         "has_timed_in": bool(log and log.time_in),
         "has_timed_out": bool(log and log.time_out),
+        "presence_state": log.presence_state if (log and log.presence_state) else ("on_campus" if (log and log.time_in and not log.time_out) else ("off_campus" if (log and log.time_out) else "not_detected")),
+        "signal_stale": sig_stale,
+        "last_seen_at": log.last_seen_at.strftime("%I:%M %p") if (log and log.last_seen_at) else (log.time_in.strftime("%I:%M %p") if (log and log.time_in) else None),
+        "presence_source": log.presence_source if log else "auto",
+        "monitoring_window": {
+            "is_active": mon_win["is_active"],
+            "start_hour": mon_win["start_hour"],
+            "end_hour": mon_win["end_hour"],
+            "window_label": mon_win["window_label"],
+            "has_approved_makeup": mon_win["has_approved_makeup"],
+        },
         "time_in": log.time_in.strftime("%I:%M %p") if (log and log.time_in) else None,
         "credited_time_in": credited_time_in_str,
         "is_early": is_early,
@@ -923,11 +1264,17 @@ def get_department_attendance_roster(
     )
     is_work_suspended_holiday = bool(target_holiday and target_holiday.is_work_suspended)
 
+    pht_now = get_pht_now()
+    is_today_target = (target_date == pht_now.date())
     roster = []
     total_present = 0
+    total_on_campus = 0
+    total_off_campus = 0
+    total_stale = 0
     total_late = 0
     total_on_leave = 0
     total_pending = 0
+    total_makeup = 0
 
     for sub in subordinates:
         shift = get_user_shift_schedule(sub, db)
@@ -987,41 +1334,67 @@ def get_department_attendance_roster(
                 is_outside_contract = True
                 outside_label = "Contract Expired"
 
+        raw_presence = att.presence_state if (att and att.presence_state) else (
+            "on_campus" if (att and att.time_in and not att.time_out) else (
+                "off_campus" if (att and att.time_out) else "not_detected"
+            )
+        )
+        # Historical rows or finalized rows are never left in live 'on_campus' state
+        effective_presence = (
+            "off_campus"
+            if (att and att.time_in and not is_today_target)
+            else raw_presence
+        )
+        sig_stale = compute_signal_stale(att, pht_now, target_date, shift, makeup_req)
+
         if leave:
             leave_kind = resolve_request_kind(leave.leave_type, getattr(leave, "request_kind", None))
             if leave_kind == "USE_BANKED_HOURS":
                 hrs = float(leave.hours or 8.0)
                 sub_status = f"Banked Hours Offset ({hrs:g}h)"
             else:
-                sub_status = f"Excused ({leave.leave_type})"
+                sub_status = f"Official Business (OB)" if leave_kind == "OFFICIAL_BUSINESS" else f"Excused ({leave.leave_type})"
             badge_type = "leave"
             total_on_leave += 1
         elif att and att.time_in:
-            if is_work_suspended_holiday:
+            total_present += 1
+            if sig_stale:
+                sub_status = "Signal Stale"
+                badge_type = "stale"
+                total_stale += 1
+                total_on_campus += 1
+            elif effective_presence == "off_campus":
+                sub_status = "Off Campus"
+                badge_type = "off_campus"
+                total_off_campus += 1
+            elif is_work_suspended_holiday:
                 sub_status = f"Holiday Make-Up Duty ({target_holiday.name})" if makeup_req else f"Holiday Duty ({target_holiday.name})"
                 badge_type = "holiday_duty"
-                total_present += 1
-            elif att.status == "UNDERTIME" or att.undertime_minutes > 0:
-                sub_status = f"Undertime ({att.undertime_minutes} mins)"
-                badge_type = "undertime"
-                total_present += 1
+                total_on_campus += 1
+                if makeup_req:
+                    total_makeup += 1
             elif att.status == "LATE":
-                sub_status = f"Late ({att.minutes_late} mins)"
+                sub_status = f"On Campus · Late ({att.minutes_late} mins)" if is_today_target else f"Late ({att.minutes_late} mins)"
                 badge_type = "late"
                 total_late += 1
-                total_present += 1
-            elif att.status == "OVERTIME" or att.is_overtime:
-                sub_status = f"Make-Up Duty ({att.overtime_hours} hrs)" if makeup_req else f"Extended Duty ({att.overtime_hours} hrs)"
+                if is_today_target:
+                    total_on_campus += 1
+            elif att.status == "OVERTIME" or att.is_overtime or makeup_req:
+                sub_status = f"Make-Up Duty ({att.overtime_hours} hrs)" if (att.overtime_hours or 0) > 0 else "Make-Up Duty"
                 badge_type = "overtime"
-                total_present += 1
+                total_makeup += 1
+                if is_today_target:
+                    total_on_campus += 1
             else:
-                sub_status = "On-Time (Present)"
+                sub_status = "On Campus" if is_today_target else "On-Time (Present)"
                 badge_type = "on_time"
-                total_present += 1
+                if is_today_target:
+                    total_on_campus += 1
         elif makeup_req:
-            sub_status = "Scheduled Make-Up Duty (Pending Punch)"
+            sub_status = "Make-Up Duty (Not Yet Detected)"
             badge_type = "pending"
             total_pending += 1
+            total_makeup += 1
         elif is_work_suspended_holiday:
             sub_status = f"Official Holiday ({target_holiday.name})"
             badge_type = "holiday"
@@ -1029,7 +1402,7 @@ def get_department_attendance_roster(
             sub_status = outside_label
             badge_type = "na"
         else:
-            sub_status = "Not Timed In"
+            sub_status = "Not Yet Detected"
             badge_type = "pending"
             total_pending += 1
 
@@ -1037,14 +1410,35 @@ def get_department_attendance_roster(
             att.time_in if att else None, shift, is_overtime=bool(att and att.is_overtime)
         )
 
+        # RA 10173 Privacy Guard: NEVER emit live GPS coordinates when employee is off campus or not detected
+        show_live_coords = bool(is_today_target and att and effective_presence == "on_campus")
+        live_lat = (
+            att.last_latitude if (show_live_coords and att.last_latitude is not None) else (att.in_latitude if show_live_coords else None)
+        )
+        live_lon = (
+            att.last_longitude if (show_live_coords and att.last_longitude is not None) else (att.in_longitude if show_live_coords else None)
+        )
+
+        last_seen_dt = (att.last_seen_at or att.time_out or att.time_in) if att else None
+
         roster.append({
             "id": sub.id,
             "employee_id_number": sub.employee_id_number or f"D0105{sub.id}",
             "name": sub.full_name,
             "job_title": sub.job_title or "COS Staff",
+            "department_id": sub.department_id,
             "department": sub.department.name if sub.department else "Unassigned",
             "shift_type": shift["shift_type"],
             "official_time": shift["official_time"],
+            "presence_late_cutoff": shift["presence_late_cutoff"],
+            "presence_state": effective_presence,
+            "signal_stale": sig_stale,
+            "last_seen_at": last_seen_dt.strftime("%I:%M %p") if last_seen_dt else "—",
+            "last_seen_iso": last_seen_dt.isoformat() if last_seen_dt else None,
+            "last_latitude": live_lat,
+            "last_longitude": live_lon,
+            "last_accuracy": att.last_accuracy if (show_live_coords and att.last_accuracy is not None) else None,
+            "presence_source": att.presence_source if att else "auto",
             "time_in": att.time_in.strftime("%I:%M %p") if (att and att.time_in) else "—",
             "credited_time_in": sub_cred_str if (att and att.time_in) else "—",
             "is_early": sub_early_flag,
@@ -1052,7 +1446,7 @@ def get_department_attendance_roster(
             "time_out": att.time_out.strftime("%I:%M %p") if (att and att.time_out) else "—",
             "status": sub_status,
             "badge_type": badge_type,
-            "geofence_site": att.geofence_site_name if att else "—",
+            "geofence_site": att.geofence_site_name if (att and att.geofence_site_name) else "—",
             "in_latitude": att.in_latitude if (att and att.in_latitude is not None) else None,
             "in_longitude": att.in_longitude if (att and att.in_longitude is not None) else None,
             "out_latitude": att.out_latitude if (att and att.out_latitude is not None) else None,
@@ -1061,6 +1455,9 @@ def get_department_attendance_roster(
             "dar_submitted": len(dars_sub) > 0,
             "dar_tasks_count": len(all_sub_tasks),
         })
+
+    # Enforce strict alphabetical order by employee name
+    roster.sort(key=lambda item: (item["name"] or "").lower())
 
     return {
         "date": target_date.strftime("%B %d, %Y"),
@@ -1072,6 +1469,10 @@ def get_department_attendance_roster(
         "holiday_description": target_holiday.description if target_holiday else None,
         "total_subordinates": len(subordinates),
         "present_count": total_present,
+        "on_campus_now_count": total_on_campus,
+        "off_campus_count": total_off_campus,
+        "stale_count": total_stale,
+        "makeup_count": total_makeup,
         "late_count": total_late,
         "on_leave_count": total_on_leave,
         "pending_count": total_pending,
@@ -1106,9 +1507,14 @@ def get_campus_attendance_overview(
     )
     departments = db.query(models.Department).order_by(models.Department.name.asc()).all()
 
+    pht_now = get_pht_now()
+    is_today_target = (target_date == pht_now.date())
     dept_summaries = []
     campus_total_cos = 0
     campus_present = 0
+    campus_on_campus = 0
+    campus_off_campus = 0
+    campus_stale = 0
     campus_late = 0
     campus_on_leave = 0
 
@@ -1128,8 +1534,9 @@ def get_campus_attendance_overview(
         dept_cos_count = len(cos_users)
         campus_total_cos += dept_cos_count
         dept_user_ids = [u.id for u in cos_users]
+        user_by_id = {u.id: u for u in cos_users}
 
-        # Present / Late today
+        # Present / Late / Live State today
         att_logs = (
             db.query(models.AttendanceLog)
             .filter(
@@ -1152,13 +1559,38 @@ def get_campus_attendance_overview(
             )
             .all()
         )
+        makeup_by_uid = {
+            r.user_id: r
+            for r in dept_approved_reqs
+            if resolve_request_kind(r.leave_type, getattr(r, "request_kind", None)) == "MAKEUP_DUTY"
+        }
         leaves = len({
             r.user_id
             for r in dept_approved_reqs
             if resolve_request_kind(r.leave_type, getattr(r, "request_kind", None)) in ("USE_BANKED_HOURS", "OFFICIAL_BUSINESS", "LEGACY_LEAVE")
         })
 
+        dept_on_campus = 0
+        dept_off_campus = 0
+        dept_stale = 0
+        for a in att_logs:
+            if not a.time_in:
+                continue
+            state = a.presence_state or ("on_campus" if not a.time_out else "off_campus")
+            if not is_today_target or state == "off_campus":
+                dept_off_campus += 1
+            else:
+                dept_on_campus += 1
+                u = user_by_id.get(a.user_id)
+                if u:
+                    u_shift = get_user_shift_schedule(u, db)
+                    if compute_signal_stale(a, pht_now, target_date, u_shift, makeup_by_uid.get(u.id)):
+                        dept_stale += 1
+
         campus_present += dept_present
+        campus_on_campus += dept_on_campus
+        campus_off_campus += dept_off_campus
+        campus_stale += dept_stale
         campus_late += dept_late
         campus_on_leave += leaves
 
@@ -1169,6 +1601,9 @@ def get_campus_attendance_overview(
             "is_meso": (dept.id == 22 or "maintenance" in dept.name.lower() or "janitorial" in dept.name.lower()),
             "total_cos": dept_cos_count,
             "present": dept_present,
+            "on_campus_now": dept_on_campus,
+            "off_campus": dept_off_campus,
+            "stale": dept_stale,
             "late": dept_late,
             "on_leave": leaves,
             "pending": max(0, dept_cos_count - dept_present - leaves),
@@ -1184,6 +1619,9 @@ def get_campus_attendance_overview(
         "holiday_description": target_holiday.description if target_holiday else None,
         "total_active_cos": campus_total_cos,
         "total_present_today": campus_present,
+        "total_on_campus_now": campus_on_campus,
+        "total_off_campus_today": campus_off_campus,
+        "total_signal_stale_today": campus_stale,
         "total_late_today": campus_late,
         "total_on_leave_today": campus_on_leave,
         "total_pending_today": max(0, campus_total_cos - campus_present - campus_on_leave),
@@ -1386,24 +1824,18 @@ def get_payroll_dtr_packet(
                 day_status = f"Make-Up Duty{credited_note}" if makeup_req else "Authorized Extended Duty"
                 total_overtime_hours += (att.overtime_hours or 0.0)
                 badge_type = "overtime"
-            elif att.status == "UNDERTIME" or att.undertime_minutes > 0:
-                day_status = f"Undertime ({att.undertime_minutes}m)"
-                badge_type = "undertime"
             elif att.status == "LATE":
                 day_status = f"Late ({att.minutes_late}m)"
                 days_late += 1
                 total_late_minutes += att.minutes_late
                 badge_type = "late"
             else:
-                day_status = "On-Time"
+                day_status = "On Campus" if curr_date == today and att.presence_state == "on_campus" else "Present"
                 days_on_time += 1
                 badge_type = "on_time"
 
-            if att.undertime_minutes > 0:
-                total_undertime_minutes += att.undertime_minutes
-
             if not has_dar and not is_weekend and not is_future and not is_holiday_suspended:
-                discrepancy = "Time-In logged but no Daily Accomplishment Report submitted."
+                discrepancy = "Campus presence logged without Daily Accomplishment Report."
         else:
             if is_holiday_suspended:
                 day_status = f"Official Holiday: {day_holiday.name}"
@@ -1525,10 +1957,10 @@ def get_employee_attendance_stats(
     )
 
     total_days = len(logs)
-    on_time = sum(1 for l in logs if l.status in ["ON_TIME", "OVERTIME", "Present"])
+    on_time = sum(1 for l in logs if l.status in ["ON_TIME", "OVERTIME", "Present", "UNDERTIME"])
     late = sum(1 for l in logs if l.status in ["LATE", "Late"])
-    undertime = sum(1 for l in logs if l.status in ["UNDERTIME", "Undertime"] or l.undertime_minutes > 0)
     punctuality_rate = round((on_time / total_days * 100), 1) if total_days > 0 else 100.0
+    campus_presence_rate = round((len([l for l in logs if l.time_in]) / total_days * 100), 1) if total_days > 0 else 100.0
 
     approved_leaves = (
         db.query(models.LeaveRequest)
@@ -1538,7 +1970,12 @@ def get_employee_attendance_stats(
         )
         .all()
     )
+    ob_days = 0
+    for r in approved_leaves:
+        if resolve_request_kind(r.leave_type, getattr(r, "request_kind", None)) == "OFFICIAL_BUSINESS":
+            ob_days += int(r.days_count or 1)
     total_approved_leaves = sum(int(l.days_count or 1) for l in approved_leaves)
+    makeup_bal = compute_makeup_balance(employee_id, db)
 
     dar_tasks = (
         db.query(models.DailyAccomplishmentReport)
@@ -1547,20 +1984,21 @@ def get_employee_attendance_stats(
     )
 
     rating_suggestion = (
-        "5 - Outstanding (95%-100% on-time arrival rate)"
+        "5 - Outstanding (95%-100% campus presence & on-time arrival)"
         if punctuality_rate >= 95
-        else "4 - Very Satisfactory (85%-94% on-time arrival rate)"
+        else "4 - Very Satisfactory (85%-94% campus presence & on-time arrival)"
         if punctuality_rate >= 85
-        else "3 - Satisfactory (75%-84% on-time arrival rate)"
+        else "3 - Satisfactory (75%-84% campus presence & on-time arrival)"
         if punctuality_rate >= 75
-        else "2 - Unsatisfactory (Frequent Tardiness)"
+        else "2 - Needs Coaching (Frequent Late Campus Arrivals)"
     )
 
     ai_bullet = (
-        f"Maintained a {punctuality_rate}% on-time arrival rate across {total_days} logged working days "
-        f"with {late} tardy arrival(s), {total_approved_leaves} approved excused leave(s), and {dar_tasks} verified daily accomplishment task(s)."
+        f"Recorded {campus_presence_rate}% verified campus presence and a {punctuality_rate}% on-time arrival rate "
+        f"across {total_days} monitored day(s), with {late} late arrival(s), {makeup_bal['earned_total_hours']}h Make-Up Duty earned, "
+        f"{ob_days} Official Business day(s), and {dar_tasks} DAR submission(s)."
         if total_days > 0
-        else f"Completed {dar_tasks} verified daily accomplishment task(s) with {total_approved_leaves} approved excused leave(s) and zero attendance infractions."
+        else f"Completed {dar_tasks} DAR submission(s) with {ob_days} Official Business day(s) and {makeup_bal['earned_total_hours']}h Make-Up Duty logged."
     )
 
     return {
@@ -1570,6 +2008,11 @@ def get_employee_attendance_stats(
         "on_time_days": on_time,
         "late_days": late,
         "punctuality_rate": punctuality_rate,
+        "campus_presence_rate": campus_presence_rate,
+        "after_grace_arrival_rate": punctuality_rate,
+        "makeup_hours_earned": makeup_bal["earned_total_hours"],
+        "makeup_hours_used": makeup_bal["used_total_hours"],
+        "ob_days": ob_days,
         "total_approved_leaves": total_approved_leaves,
         "total_dar_tasks": dar_tasks,
         "attendance_rating_suggestion": rating_suggestion,

@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "ph.edu.evsu.performa_cos"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {

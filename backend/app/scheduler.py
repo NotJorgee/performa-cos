@@ -161,25 +161,106 @@ def evaluate_contract_deadlines(db: Session) -> Dict[str, Any]:
     }
 
 
+def finalize_daily_campus_presence(db: Session) -> dict:
+    """
+    Finalizes open AttendanceLog records after evening cutoff without requiring manual Clock Out.
+    - Past dates (< today PHT): closed immediately using last_seen_at (or time_in).
+    - Today PHT: closed after 6:15 PM PHT on normal weekdays, or 10:15 PM PHT if approved Make-Up Duty exists.
+    Clears live coordinates on close (RA 10173 compliance) and credits approved Make-Up Duty hours.
+    """
+    from .routers.attendance import (
+        get_pht_now,
+        get_user_shift_schedule,
+        resolve_request_kind,
+        credit_makeup_duty_on_timeout,
+    )
+
+    pht_now = get_pht_now()
+    today_date = pht_now.date()
+    now_mins = pht_now.hour * 60 + pht_now.minute
+
+    open_logs = (
+        db.query(models.AttendanceLog)
+        .filter(
+            models.AttendanceLog.time_in.isnot(None),
+            models.AttendanceLog.time_out.is_(None),
+            models.AttendanceLog.log_date <= today_date,
+        )
+        .all()
+    )
+
+    finalized_count = 0
+    for log in open_logs:
+        user = db.query(models.UserAccount).filter(models.UserAccount.id == log.user_id).first()
+        if not user:
+            continue
+
+        has_makeup = False
+        reqs = (
+            db.query(models.LeaveRequest)
+            .filter(
+                models.LeaveRequest.user_id == log.user_id,
+                models.LeaveRequest.status == "APPROVED",
+                models.LeaveRequest.start_date <= log.log_date,
+                models.LeaveRequest.end_date >= log.log_date,
+            )
+            .all()
+        )
+        has_makeup = any(
+            resolve_request_kind(r.leave_type, getattr(r, "request_kind", None)) == "MAKEUP_DUTY"
+            for r in reqs
+        )
+
+        if log.log_date == today_date:
+            cutoff_mins = (22 * 60 + 15) if has_makeup else (18 * 60 + 15)
+            if now_mins < cutoff_mins:
+                continue
+
+        final_ts = log.last_seen_at or log.time_in
+        shift = get_user_shift_schedule(user, db)
+        log.time_out = final_ts
+        log.presence_state = "off_campus"
+        log.last_latitude = None
+        log.last_longitude = None
+        log.last_accuracy = None
+        log.undertime_minutes = 0
+        if log.is_overtime and log.time_in and final_ts:
+            log.overtime_hours = max(0.0, round((final_ts - log.time_in).total_seconds() / 3600.0, 2))
+        credit_makeup_duty_on_timeout(log, final_ts, shift, db)
+        finalized_count += 1
+
+    if finalized_count > 0:
+        db.commit()
+
+    return {"finalized_count": finalized_count, "checked_at_pht": pht_now.isoformat()}
+
+
 async def start_deadline_scheduler():
     """
     Continuous background daemon running inside the FastAPI lifecycle.
-    Executes a deadline evaluation check every 24 hours.
+    Wakes every 30 minutes to finalize evening campus presence logs and runs
+    the contract deadline evaluation once per PHT calendar day.
     """
-    print("[Scheduler Daemon] Automated Deadline Background Daemon initialized.")
+    print("[Scheduler Daemon] Automated Deadline & Campus Presence Daemon initialized.")
+    last_deadline_pht_date = None
     while True:
         try:
-            # Brief delay after startup before first check
             await asyncio.sleep(60)
+            pht_today = (datetime.datetime.utcnow() + datetime.timedelta(hours=8)).date()
             with SessionLocal() as db:
-                result = evaluate_contract_deadlines(db)
-                if result.get("alerts_dispatched", 0) > 0:
-                    print(f"[Scheduler Daemon] Dispatched {result['alerts_dispatched']} deadline alerts.")
+                if last_deadline_pht_date != pht_today:
+                    result = evaluate_contract_deadlines(db)
+                    last_deadline_pht_date = pht_today
+                    if result.get("alerts_dispatched", 0) > 0:
+                        print(f"[Scheduler Daemon] Dispatched {result['alerts_dispatched']} deadline alerts.")
+                pres_res = finalize_daily_campus_presence(db)
+                if pres_res.get("finalized_count", 0) > 0:
+                    print(f"[Scheduler Daemon] Finalized {pres_res['finalized_count']} daily presence logs.")
         except asyncio.CancelledError:
             print("[Scheduler Daemon] Background daemon shutting down.")
             break
         except Exception as err:
             print(f"[Scheduler Daemon] Error during cycle: {err}")
 
-        # Sleep for 24 hours (86,400 seconds)
-        await asyncio.sleep(86400)
+        # Sleep 30 minutes (1,800 seconds) for timely post-6:15 PM / 10:15 PM finalization
+        await asyncio.sleep(1800)

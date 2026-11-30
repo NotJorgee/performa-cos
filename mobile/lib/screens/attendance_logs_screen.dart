@@ -102,9 +102,9 @@ class _AttendanceLogsScreenState extends State<AttendanceLogsScreen> {
       onRefresh: _load,
       children: [
         PageHeader(
-          title: 'Attendance Logs',
+          title: 'Campus Presence Logs',
           icon: Icons.calendar_month_outlined,
-          backLabel: 'Back to Attendance Clock-In',
+          backLabel: 'Back to Presence Monitor',
           onBack: () => state.navigate('employee_attendance'),
           actions: [
             OutlinedButton.icon(
@@ -215,7 +215,6 @@ class _RecordTile extends StatelessWidget {
     final na = status == 'N/A' || badge == 'na';
     final tasks = (r['dar_tasks_count'] as num?)?.toInt() ?? 0;
     final late = (r['minutes_late'] as num?)?.toInt() ?? 0;
-    final under = (r['undertime_minutes'] as num?)?.toInt() ?? 0;
 
     Widget col(String label, String value, [List<Widget> extra = const []]) => Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -241,19 +240,12 @@ class _RecordTile extends StatelessWidget {
         ]),
         const SizedBox(height: 8),
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          col('Time In', '${r['time_in'] ?? '—'}', [
-            if (r['is_early'] == true)
-              Text('Credited: ${r['credited_time_in']}',
-                  style: const TextStyle(fontSize: 11, color: AppColors.brand700, fontWeight: FontWeight.w600)),
+          col('First Detected', '${r['time_in'] ?? '—'}', [
             if (late > 0)
               Text('+${late}m late',
                   style: const TextStyle(fontSize: 11, color: AppColors.amber700, fontWeight: FontWeight.w600)),
           ]),
-          col('Time Out', '${r['time_out'] ?? '—'}', [
-            if (under > 0)
-              Text('-${under}m undertime',
-                  style: const TextStyle(fontSize: 11, color: AppColors.amber700, fontWeight: FontWeight.w600)),
-          ]),
+          col('Last Seen', '${r['time_out'] ?? '—'}'),
           col('DAR Tasks', na ? '—' : (tasks > 0 ? '$tasks logged' : 'No tasks')),
         ]),
         if ((r['geofence_site'] ?? '').toString().isNotEmpty && r['geofence_site'] != '—') ...[
