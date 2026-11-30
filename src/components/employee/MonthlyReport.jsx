@@ -14,7 +14,7 @@ import {
 import { api } from '../../services/api';
 import evsuSeal from '../../assets/images/evsu-seal.png';
 import Toast from '../common/Toast';
-import { generateDarPdf } from '../../utils/darPdf';
+import { generateDarPdf, formatDarDateOnly, formatDarRemarks } from '../../utils/darPdf';
 import { getDepartmentSupervisor, isGenericSupervisorPlaceholder } from '../../utils/departments';
 import { getCachedData, setCachedData } from '../../utils/swrCache';
 
@@ -406,12 +406,12 @@ export default function MonthlyReport({
           <table className="data-table" style={{ margin: 0, width: '100%' }}>
             <thead>
               <tr>
-                <th style={{ width: '15%' }}>Date &amp; Time</th>
+                <th style={{ width: '15%' }}>Date</th>
                 <th style={{ width: '25%' }}>Job Description / Task</th>
                 <th style={{ width: '28%' }}>Specific Work Accomplished</th>
                 <th style={{ width: '10%' }}>Quantity</th>
                 <th style={{ width: '10%', textAlign: 'center' }} className="no-print">Photo Evidence</th>
-                <th style={{ width: '12%' }}>Verification &amp; Remarks</th>
+                <th style={{ width: '12%' }}>Remarks</th>
               </tr>
             </thead>
             <tbody>
@@ -428,10 +428,7 @@ export default function MonthlyReport({
                 filteredRecords.map((row) => (
                   <tr key={row.id}>
                     <td style={{ fontSize: '13px', whiteSpace: 'nowrap' }}>
-                      <b>{row.dateSubmitted.split(',')[0]}</b>
-                      <div className="muted" style={{ fontSize: '11.5px' }}>
-                        {row.dateSubmitted.split(',').slice(1).join(',')}
-                      </div>
+                      <b>{formatDarDateOnly(row)}</b>
                     </td>
                     <td>
                       <b style={{ fontSize: '13.5px', color: 'var(--ink-900)' }}>{row.jobDescription}</b>
@@ -476,7 +473,7 @@ export default function MonthlyReport({
                           <span>Geotag Verified</span>
                         </div>
                       )}
-                      <div>{row.remarks || '—'}</div>
+                      <div>{formatDarRemarks(row.remarks)}</div>
                     </td>
                   </tr>
                 ))
@@ -539,7 +536,7 @@ export default function MonthlyReport({
           <div style={{ borderTop: '1px solid #000', paddingTop: '4px', fontWeight: 700, fontSize: '10pt', whiteSpace: 'nowrap' }}>
             {resolvedSupervisor.toUpperCase()}
           </div>
-          <div style={{ fontSize: '9pt', color: '#444' }}>Immediate Supervisor (Dept Head)</div>
+          <div style={{ fontSize: '9pt', color: '#444' }}>Immediate Supervisor</div>
         </div>
       </div>
 

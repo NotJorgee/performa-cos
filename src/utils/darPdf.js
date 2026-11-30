@@ -5,6 +5,34 @@ import { getDepartmentSupervisor, isGenericSupervisorPlaceholder } from './depar
 import { escapeHtml } from './htmlEscape';
 
 /**
+ * Formats a DAR record's submission date as date-only (e.g., "Nov 16, 2026").
+ */
+export function formatDarDateOnly(row) {
+  const parts = String(row?.dateSubmitted || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (parts.length >= 2 && /^\d{4}$/.test(parts[1])) {
+    return `${parts[0]}, ${parts[1]}`;
+  }
+  const logDate = String(row?.logDate || '');
+  const m = logDate.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) {
+    const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    return dt.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
+  }
+  return parts[0] || '—';
+}
+
+/**
+ * Strips any leading bracketed campus/site tag (e.g., "[EVSU Ormoc — Main Campus] ") from DAR remarks.
+ */
+export function formatDarRemarks(raw) {
+  const cleaned = String(raw || '').replace(/^\s*\[[^\]]+\]\s*/, '').trim();
+  return cleaned || '—';
+}
+
+/**
  * Generate and automatically trigger download of an official EVSU Daily Accomplishment Report (DAR) PDF
  * Pictures are intentionally excluded from the printable PDF per university requirements.
  */
@@ -87,11 +115,11 @@ export async function generateDarPdf({
     <table style="width: 100%; border-collapse: collapse; border: 2px solid #000; margin-bottom: 16px; font-size: 11px;">
       <thead>
         <tr style="background: #f8fafc; border-bottom: 2px solid #000;">
-          <th style="padding: 6px 8px; text-align: left; width: 17%; border-right: 1px solid #000; font-weight: bold;">Date &amp; Time</th>
+          <th style="padding: 6px 8px; text-align: left; width: 17%; border-right: 1px solid #000; font-weight: bold;">Date</th>
           <th style="padding: 6px 8px; text-align: left; width: 23%; border-right: 1px solid #000; font-weight: bold;">Job Description / Task</th>
           <th style="padding: 6px 8px; text-align: left; width: 35%; border-right: 1px solid #000; font-weight: bold;">Specific Work Accomplished</th>
           <th style="padding: 6px 8px; text-align: center; width: 10%; border-right: 1px solid #000; font-weight: bold;">Quantity</th>
-          <th style="padding: 6px 8px; text-align: left; width: 15%; font-weight: bold;">Verification &amp; Remarks</th>
+          <th style="padding: 6px 8px; text-align: left; width: 15%; font-weight: bold;">Remarks</th>
         </tr>
       </thead>
       <tbody>
@@ -99,15 +127,13 @@ export async function generateDarPdf({
           records.length > 0
             ? records
                 .map((row) => {
-                  const dateParts = String(row.dateSubmitted || '').split(',');
-                  const mainDate = dateParts[0] || '—';
-                  const timePart = dateParts.slice(1).join(',').trim();
+                  const dateOnly = formatDarDateOnly(row);
+                  const cleanRemarks = formatDarRemarks(row.remarks);
 
                   return `
             <tr style="border-bottom: 1px solid #000;">
               <td style="padding: 6px 8px; border-right: 1px solid #000; vertical-align: top; white-space: nowrap;">
-                <b>${escapeHtml(mainDate)}</b>
-                ${timePart ? `<div style="font-size: 10px; color: #444; margin-top: 2px;">${escapeHtml(timePart)}</div>` : ''}
+                <b>${escapeHtml(dateOnly)}</b>
               </td>
               <td style="padding: 6px 8px; border-right: 1px solid #000; vertical-align: top;">
                 <b>${escapeHtml(row.jobDescription || '—')}</b>
@@ -119,7 +145,7 @@ export async function generateDarPdf({
                 ${escapeHtml(row.quantity || '1 task')}
               </td>
               <td style="padding: 6px 8px; vertical-align: top; font-size: 10.5px; line-height: 1.3;">
-                ${escapeHtml(row.remarks || '—')}
+                ${escapeHtml(cleanRemarks)}
               </td>
             </tr>
           `;
@@ -151,7 +177,7 @@ export async function generateDarPdf({
         <div style="border-top: 1px solid #000; padding-top: 4px; font-weight: bold; font-size: 11.5px; white-space: nowrap;">
           ${escapeHtml(resolvedSupervisor.toUpperCase())}
         </div>
-        <div style="font-size: 10px; color: #333;">Immediate Supervisor (Dept Head)</div>
+        <div style="font-size: 10px; color: #333;">Immediate Supervisor</div>
       </div>
     </div>
   `;

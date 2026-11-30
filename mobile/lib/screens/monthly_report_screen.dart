@@ -362,19 +362,19 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
                 decoration: const pw.BoxDecoration(color: PdfColors.grey200),
                 children: [
                   for (final h in [
-                    'Date & Time',
+                    'Date',
                     'Job Description / Task',
                     'Specific Work Accomplished',
                     'Quantity',
                     'Photo Evidence',
-                    'Verification & Remarks'
+                    'Remarks'
                   ])
                     cell(h, bold: true),
                 ],
               ),
               for (var i = 0; i < rows.length; i++)
                 pw.TableRow(children: [
-                  cell('${rows[i]['dateSubmitted'] ?? ''}'),
+                  cell(_formatDarDateOnly(rows[i])),
                   cell('${rows[i]['jobDescription'] ?? ''}', bold: true),
                   cell('${rows[i]['workAccomplished'] ?? ''}'),
                   cell('${(rows[i]['quantity'] ?? '').toString().isEmpty ? '1 task' : rows[i]['quantity']}'),
@@ -384,7 +384,7 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
                         ? pw.Image(photos[i]!, height: 52, fit: pw.BoxFit.cover)
                         : pw.Text('-', style: const pw.TextStyle(fontSize: 8.5)),
                   ),
-                  cell('${rows[i]['isGeofenceValid'] == true ? 'Geotag Verified. ' : ''}${rows[i]['remarks'] ?? '-'}'),
+                  cell(_formatDarRemarks(rows[i]['remarks'])),
                 ]),
             ],
           ),
@@ -538,6 +538,29 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
   }
 }
 
+/// Formats a DAR record's submission date as date-only (e.g., "Nov 16, 2026").
+String _formatDarDateOnly(Map<String, dynamic> r) {
+  final parts = '${r['dateSubmitted'] ?? ''}'.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+  if (parts.length >= 2 && RegExp(r'^\d{4}$').hasMatch(parts[1])) {
+    return '${parts[0]}, ${parts[1]}';
+  }
+  final log = '${r['logDate'] ?? ''}';
+  final m = RegExp(r'^(\d{4})-(\d{2})-(\d{2})').firstMatch(log);
+  if (m != null) {
+    final moIdx = int.parse(m.group(2)!) - 1;
+    if (moIdx >= 0 && moIdx < monthNames.length) {
+      return '${monthNames[moIdx].substring(0, 3)} ${m.group(3)}, ${m.group(1)}';
+    }
+  }
+  return parts.isNotEmpty ? parts[0] : '-';
+}
+
+/// Strips any leading bracketed campus/site tag (e.g., "[EVSU Ormoc — Main Campus] ") from DAR remarks.
+String _formatDarRemarks(Object? raw) {
+  final cleaned = '${raw ?? ''}'.replaceFirst(RegExp(r'^\s*\[[^\]]+\]\s*'), '').trim();
+  return cleaned.isEmpty ? '-' : cleaned;
+}
+
 class _DarTile extends StatelessWidget {
   const _DarTile({required this.row, required this.onPhoto});
   final Map<String, dynamic> row;
@@ -545,8 +568,8 @@ class _DarTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final submitted = '${row['dateSubmitted'] ?? ''}';
-    final parts = submitted.split(',');
+    final dateOnly = _formatDarDateOnly(row);
+    final cleanRemarks = _formatDarRemarks(row['remarks']);
     final url = row['photoEvidenceUrl']?.toString();
     final qty = (row['quantity'] ?? '').toString();
 
@@ -556,13 +579,7 @@ class _DarTile extends StatelessWidget {
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text.rich(TextSpan(children: [
-              TextSpan(text: parts.first, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-              if (parts.length > 1)
-                TextSpan(
-                    text: '  ${parts.sublist(1).join(',').trim()}',
-                    style: const TextStyle(color: AppColors.ink500, fontSize: 11.5)),
-            ])),
+            Text(dateOnly, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
             const SizedBox(height: 6),
             Text('${row['jobDescription'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
             const SizedBox(height: 3),
@@ -572,9 +589,9 @@ class _DarTile extends StatelessWidget {
               StatusBadge.tone(qty.isEmpty ? '1 task' : qty, 'dept'),
               if (row['isGeofenceValid'] == true) StatusBadge.tone('Geotag Verified', 'completed', icon: Icons.verified_user),
             ]),
-            if ((row['remarks'] ?? '').toString().isNotEmpty) ...[
+            if (cleanRemarks != '-') ...[
               const SizedBox(height: 6),
-              MutedText('Remarks: ${row['remarks']}', size: 12),
+              MutedText('Remarks: $cleanRemarks', size: 12),
             ],
           ]),
         ),
