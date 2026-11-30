@@ -382,32 +382,6 @@ export default function LivePresenceMapRoster({
           <span style={{ fontWeight: 800, fontSize: '14px', color: 'var(--ink-900, #0f172a)' }}>
             Live EVSU Campus Presence Map
           </span>
-          <span
-            style={{
-              fontSize: '11.5px',
-              fontWeight: 700,
-              padding: '3px 9px',
-              borderRadius: '999px',
-              background: '#dcfce7',
-              color: '#166534',
-            }}
-          >
-            {onCampusCount} On Campus Now
-          </span>
-          {staleCount > 0 && (
-            <span
-              style={{
-                fontSize: '11.5px',
-                fontWeight: 700,
-                padding: '3px 9px',
-                borderRadius: '999px',
-                background: '#fef3c7',
-                color: '#b45309',
-              }}
-            >
-              {staleCount} Signal Stale (&gt;20m)
-            </span>
-          )}
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
@@ -516,10 +490,36 @@ export default function LivePresenceMapRoster({
         <div style={{ display: 'flex', flexDirection: 'column', maxHeight: '560px', background: '#ffffff' }}>
           {/* Roster Controls */}
           <div style={{ padding: '12px 14px', borderBottom: '1px solid var(--line, #e2e8f0)', display: 'flex', flexDirection: 'column', gap: '9px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', fontWeight: 800, color: '#0f172a' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', fontSize: '13px', fontWeight: 800, color: '#0f172a' }}>
                 <Users size={15} color="#8a1538" />
-                Employee Roster (A–Z · {sortedFilteredRoster.length})
+                <span>Employee Roster</span>
+                <span
+                  style={{
+                    fontSize: '11.5px',
+                    fontWeight: 700,
+                    padding: '2px 9px',
+                    borderRadius: '999px',
+                    background: '#dcfce7',
+                    color: '#166534',
+                  }}
+                >
+                  {onCampusCount} On Campus Now
+                </span>
+                {staleCount > 0 && (
+                  <span
+                    style={{
+                      fontSize: '11.5px',
+                      fontWeight: 700,
+                      padding: '2px 9px',
+                      borderRadius: '999px',
+                      background: '#fef3c7',
+                      color: '#b45309',
+                    }}
+                  >
+                    {staleCount} Signal Stale (&gt;20m)
+                  </span>
+                )}
               </div>
               {lastSyncedLabel && (
                 <span style={{ fontSize: '11px', color: '#64748b' }}>Updated {lastSyncedLabel}</span>

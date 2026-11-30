@@ -254,7 +254,7 @@ export default function DeptHeadDashboard({
             </span>
           </div>
           <div className="stat-value" style={{ fontSize: '22px' }}>
-            Campus Presence Radar
+            Campus Presence Map
           </div>
           <div className="stat-sub" style={{ color: 'var(--brand-700)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
             <span>Live campus map, DAR &amp; requests</span>

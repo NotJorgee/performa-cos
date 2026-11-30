@@ -370,51 +370,6 @@ export default function CampusAttendance({ currentUser, onBack = null, initialTa
       {/* TAB 1: LIVE CAMPUS PRESENCE MAP & ROSTER */}
       {activeTab === 'overview' && (
         <div>
-          {/* Top Stat Cards */}
-          <div className="stat-grid stat-grid-4" style={{ marginBottom: '18px' }}>
-            <div className="card stat-card">
-              <div className="stat-top">
-                <span className="stat-label">Total COS Personnel</span>
-                <span className="stat-icon"><Users size={18} color="var(--brand-700)" /></span>
-              </div>
-              <div className="stat-value">{rosterData?.total_subordinates ?? overviewData?.total_active_cos ?? 0}</div>
-              <div className="stat-sub">Across All Campus Units</div>
-            </div>
-
-            <div className="card stat-card">
-              <div className="stat-top">
-                <span className="stat-label">On Campus Now</span>
-                <span className="stat-icon"><CheckCircle2 size={18} color="var(--green-700)" /></span>
-              </div>
-              <div className="stat-value" style={{ color: 'var(--green-700)' }}>
-                {rosterData?.on_campus_now_count ?? overviewData?.total_on_campus_now ?? 0}
-              </div>
-              <div className="stat-sub">Active Geofence Signal</div>
-            </div>
-
-            <div className="card stat-card">
-              <div className="stat-top">
-                <span className="stat-label">Signal Stale / Late</span>
-                <span className="stat-icon"><Clock size={18} color="var(--amber-700)" /></span>
-              </div>
-              <div className="stat-value" style={{ color: 'var(--amber-700)' }}>
-                {rosterData?.stale_count ?? overviewData?.total_signal_stale_today ?? 0} / {rosterData?.late_count ?? overviewData?.total_late_today ?? 0}
-              </div>
-              <div className="stat-sub">&gt;20m Stale &bull; After Shift Grace</div>
-            </div>
-
-            <div className="card stat-card">
-              <div className="stat-top">
-                <span className="stat-label">OB / Offset / Excused</span>
-                <span className="stat-icon"><Calendar size={18} color="var(--brand-700)" /></span>
-              </div>
-              <div className="stat-value" style={{ color: 'var(--brand-700)' }}>
-                {rosterData?.on_leave_count ?? overviewData?.total_on_leave_today ?? 0}
-              </div>
-              <div className="stat-sub">Approved Campus Exemptions</div>
-            </div>
-          </div>
-
           {/* Institutional Holiday Notice Banner */}
           {(rosterData?.is_holiday || overviewData?.is_holiday) && (
             <div

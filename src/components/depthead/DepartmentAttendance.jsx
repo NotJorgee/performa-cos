@@ -217,7 +217,7 @@ export default function DepartmentAttendance({ currentUser, onBack = null, initi
       <div className="flex-between" style={{ marginBottom: '22px' }}>
         <div>
           <h1 style={{ margin: '0 0 6px', display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <Users size={28} color="var(--brand-700)" /> Campus Presence Radar
+            <Users size={28} color="var(--brand-700)" /> Campus Presence Map
           </h1>
           {supervisedDepts.length > 1 && (
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '6px' }}>
@@ -274,7 +274,7 @@ export default function DepartmentAttendance({ currentUser, onBack = null, initi
             gap: '8px',
           }}
         >
-          <Clock size={16} /> Live Presence &amp; DAR Radar
+          <Clock size={16} /> Live Campus Presence Map
         </button>
 
         <button
