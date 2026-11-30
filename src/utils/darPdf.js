@@ -71,15 +71,7 @@ export async function generateDarPdf({
               <b>Personnel Name:</b> ${escapeHtml(empName)}
             </td>
             <td style="width: 50%; padding: 5px 8px; border-bottom: 1px solid #000;">
-              <b>ID Number:</b> ${escapeHtml(empId)}
-            </td>
-          </tr>
-          <tr>
-            <td style="width: 50%; padding: 5px 8px; border-right: 1px solid #000; border-bottom: 1px solid #000;">
               <b>Department:</b> ${escapeHtml(deptName)}
-            </td>
-            <td style="width: 50%; padding: 5px 8px; border-bottom: 1px solid #000;">
-              <b>Status:</b> Contract of Service (COS)
             </td>
           </tr>
           <tr>
@@ -141,20 +133,12 @@ export async function generateDarPdf({
             </tr>
           `
         }
-        <tr style="background: #f8fafc; font-weight: bold; border-top: 2px solid #000;">
-          <td colspan="3" style="padding: 6px 8px; border-right: 1px solid #000;">
-            Total Verified Tasks Logged:
-          </td>
-          <td colspan="2" style="padding: 6px 8px; text-align: right;">
-            ${records.length} Accomplishment Record(s)
-          </td>
-        </tr>
       </tbody>
     </table>
 
     <!-- Official Sign-Off Signatures -->
-    <div style="display: flex; justify-content: space-between; margin-top: 28px; font-size: 11px; line-height: 1.6;">
-      <div style="width: 31%; text-align: center;">
+    <div style="display: flex; justify-content: space-around; margin-top: 28px; font-size: 11px; line-height: 1.6;">
+      <div style="width: 40%; text-align: center;">
         <div style="font-weight: bold; margin-bottom: 38px;">Prepared By:</div>
         <div style="border-top: 1px solid #000; padding-top: 4px; font-weight: bold; font-size: 11.5px; white-space: nowrap;">
           ${escapeHtml(empName.toUpperCase())}
@@ -162,20 +146,12 @@ export async function generateDarPdf({
         <div style="font-size: 10px; color: #333;">COS Employee / Personnel</div>
       </div>
 
-      <div style="width: 31%; text-align: center;">
+      <div style="width: 40%; text-align: center;">
         <div style="font-weight: bold; margin-bottom: 38px;">Noted &amp; Verified By:</div>
         <div style="border-top: 1px solid #000; padding-top: 4px; font-weight: bold; font-size: 11.5px; white-space: nowrap;">
           ${escapeHtml(resolvedSupervisor.toUpperCase())}
         </div>
         <div style="font-size: 10px; color: #333;">Immediate Supervisor (Dept Head)</div>
-      </div>
-
-      <div style="width: 31%; text-align: center;">
-        <div style="font-weight: bold; margin-bottom: 38px;">Approved &amp; Audited:</div>
-        <div style="border-top: 1px solid #000; padding-top: 4px; font-weight: bold; font-size: 11.5px; white-space: nowrap;">
-          HRMDO IN-CHARGE
-        </div>
-        <div style="font-size: 10px; color: #333;">Human Resource Management Office</div>
       </div>
     </div>
   `;

@@ -41,26 +41,31 @@ export default function MonthlyReport({
     (typeof department === 'object' && department?.supervisor?.full_name ? department.supervisor.full_name : null) ||
     getDepartmentSupervisor(department);
 
-  // Quincena & Filter States
+  // Month & Filter States (Full Month view by default; specific dates chosen in Download Modal)
   const now = new Date();
   const currentMonthName = now.toLocaleString('en-US', { month: 'long' });
   const currentYearStr = String(now.getFullYear());
 
-  const [cutoffPeriod, setCutoffPeriod] = useState('1st_half'); // '1st_half' | '2nd_half' | 'full_month'
   const [selectedMonth, setSelectedMonth] = useState(currentMonthName);
   const [selectedYear, setSelectedYear] = useState(currentYearStr);
   const [previewPhoto, setPreviewPhoto] = useState(null);
 
+  // Download Date Picker Modal State
+  const [showDownloadModal, setShowDownloadModal] = useState(false);
+  const [pdfStartDate, setPdfStartDate] = useState('');
+  const [pdfEndDate, setPdfEndDate] = useState('');
+  const [excludedPdfDates, setExcludedPdfDates] = useState(() => new Set());
+
   const targetUserId = employeeId || api?.auth?.getCurrentUser()?.id || null;
-  const getMonthlyCacheKey = (m, y, c) => `monthly_dar_${targetUserId || 'me'}_${m}_${y}_${c}`;
+  const getMonthlyCacheKey = (m, y) => `monthly_dar_${targetUserId || 'me'}_${m}_${y}_full_month`;
 
   const [records, setRecords] = useState(() => {
     if (Array.isArray(initialRecords)) return initialRecords;
-    return getCachedData(getMonthlyCacheKey(currentMonthName, currentYearStr, '1st_half')) || [];
+    return getCachedData(getMonthlyCacheKey(currentMonthName, currentYearStr)) || [];
   });
   const [isLoading, setIsLoading] = useState(() => {
     if (Array.isArray(initialRecords)) return false;
-    return !getCachedData(getMonthlyCacheKey(currentMonthName, currentYearStr, '1st_half'));
+    return !getCachedData(getMonthlyCacheKey(currentMonthName, currentYearStr));
   });
   const [fetchError, setFetchError] = useState(null);
   const [toastMsg, setToastMsg] = useState(null);
@@ -72,7 +77,7 @@ export default function MonthlyReport({
     'July', 'August', 'September', 'October', 'November', 'December',
   ];
 
-  // Fetch real accumulated DAR records from backend database (SWR cached per month/year/cutoff)
+  // Fetch full-month accumulated DAR records from backend database (SWR cached per month/year)
   useEffect(() => {
     // If initialRecords was explicitly passed and valid, use that
     if (Array.isArray(initialRecords) && initialRecords.length > 0) {
@@ -82,7 +87,7 @@ export default function MonthlyReport({
     }
 
     let isMounted = true;
-    const cacheKey = getMonthlyCacheKey(selectedMonth, selectedYear, cutoffPeriod);
+    const cacheKey = getMonthlyCacheKey(selectedMonth, selectedYear);
     const cached = getCachedData(cacheKey);
     if (Array.isArray(cached)) {
       setRecords(cached);
@@ -93,7 +98,7 @@ export default function MonthlyReport({
     setFetchError(null);
 
     api.dar
-      .monthly(targetUserId, selectedMonth === 'All Months' ? null : selectedMonth, Number(selectedYear), cutoffPeriod)
+      .monthly(targetUserId, selectedMonth === 'All Months' ? null : selectedMonth, Number(selectedYear), 'full_month')
       .then((data) => {
         if (!isMounted) return;
         if (Array.isArray(data)) {
@@ -117,7 +122,7 @@ export default function MonthlyReport({
     return () => {
       isMounted = false;
     };
-  }, [employeeId, initialRecords, selectedMonth, selectedYear, cutoffPeriod]);
+  }, [employeeId, initialRecords, selectedMonth, selectedYear]);
 
   // Generous years list (past 5 years through next year, plus any from data)
   const availableYears = useMemo(() => {
@@ -129,88 +134,142 @@ export default function MonthlyReport({
     return Array.from(yearsSet).sort().reverse();
   }, [records]);
 
-  // Dynamic Cutoff Label for current selection
+  const monthBounds = useMemo(() => {
+    const monthIdx = months.indexOf(selectedMonth);
+    const yrNum = Number(selectedYear) || now.getFullYear();
+    if (monthIdx < 0) {
+      return { startIso: `${yrNum}-01-01`, endIso: `${yrNum}-12-31`, daysInMonth: 31 };
+    }
+    const mm = String(monthIdx + 1).padStart(2, '0');
+    const daysInMonth = new Date(yrNum, monthIdx + 1, 0).getDate();
+    return {
+      startIso: `${yrNum}-${mm}-01`,
+      endIso: `${yrNum}-${mm}-${String(daysInMonth).padStart(2, '0')}`,
+      daysInMonth,
+    };
+  }, [selectedMonth, selectedYear, months]);
+
+  // Dynamic Coverage Label for current month selection (no fixed quincena suffix)
   const cutoffLabel = useMemo(() => {
     if (selectedMonth === 'All Months') {
       return `Annual Accomplishment Records (${selectedYear})`;
     }
-    const monthIdx = months.indexOf(selectedMonth);
-    const daysInMonth = monthIdx >= 0 ? new Date(Number(selectedYear), monthIdx + 1, 0).getDate() : 30;
+    return `${selectedMonth} 01–${String(monthBounds.daysInMonth).padStart(2, '0')}, ${selectedYear}`;
+  }, [selectedMonth, selectedYear, monthBounds.daysInMonth]);
 
-    if (cutoffPeriod === '1st_half') {
-      return `${selectedMonth} 01–15, ${selectedYear} (1st Quincena)`;
-    }
-    if (cutoffPeriod === '2nd_half') {
-      return `${selectedMonth} 16–${daysInMonth}, ${selectedYear} (2nd Quincena)`;
-    }
-    return `${selectedMonth} 01–${daysInMonth}, ${selectedYear} (Full Month)`;
-  }, [selectedMonth, selectedYear, cutoffPeriod, months]);
-
-  // Check if the selected cutoff period hasn't started yet relative to today
+  // Check if the selected month hasn't started yet relative to today
   const isPeriodFuture = useMemo(() => {
     const currentYear = now.getFullYear();
     const currentMonthIdx = now.getMonth();
-    const currentDay = now.getDate();
 
     const selYear = Number(selectedYear);
     const selMonthIdx = months.indexOf(selectedMonth);
 
     if (selYear > currentYear) return true;
     if (selYear < currentYear) return false;
+    return selMonthIdx > currentMonthIdx;
+  }, [now, selectedYear, selectedMonth, months]);
 
-    if (selMonthIdx > currentMonthIdx) return true;
-    if (selMonthIdx < currentMonthIdx) return false;
-
-    // Same year and month: check if 2nd half has not started
-    if (cutoffPeriod === '2nd_half' && currentDay < 16) {
-      return true;
+  const resolveRecordIsoDate = (rec) => {
+    if (rec?.logDate && /^\d{4}-\d{2}-\d{2}/.test(String(rec.logDate))) {
+      return String(rec.logDate).slice(0, 10);
     }
-    return false;
-  }, [now, selectedYear, selectedMonth, cutoffPeriod, months]);
+    const yr = rec?.year || selectedYear;
+    const mIdx = months.indexOf(rec?.month || selectedMonth);
+    if (mIdx >= 0 && rec?.day != null) {
+      return `${yr}-${String(mIdx + 1).padStart(2, '0')}-${String(rec.day).padStart(2, '0')}`;
+    }
+    if (rec?.dateSubmitted) {
+      const m = String(rec.dateSubmitted).match(/\b([A-Za-z]{3})\s+(\d{1,2}),\s+(\d{4})/);
+      if (m) {
+        const shortIdx = months.findIndex((mo) => mo.toLowerCase().startsWith(m[1].toLowerCase()));
+        if (shortIdx >= 0) {
+          return `${m[3]}-${String(shortIdx + 1).padStart(2, '0')}-${String(parseInt(m[2], 10)).padStart(2, '0')}`;
+        }
+      }
+    }
+    return '';
+  };
 
-  // Filter records by Quincena Cutoff, Month, and Year
+  // Filter records by selected Month and Year (full month display)
   const filteredRecords = useMemo(() => {
     return records.filter((rec) => {
       const matchesMonth = selectedMonth === 'All Months' || rec.month === selectedMonth;
-      const matchesYear = !selectedYear || rec.year === selectedYear;
-
-      // Cutoff verification (1st Half: days 1-15, 2nd Half: days 16-end, Full Month: all)
-      let matchesCutoff = true;
-      if (cutoffPeriod === '1st_half' || cutoffPeriod === '2nd_half') {
-        let dayNum = rec.day;
-        if (dayNum == null && rec.logDate) {
-          const parts = String(rec.logDate).split('-');
-          if (parts.length === 3) dayNum = parseInt(parts[2], 10);
-        }
-        if (dayNum == null && rec.dateSubmitted) {
-          const m = String(rec.dateSubmitted).match(/\b([A-Za-z]{3})\s+(\d{1,2}),\s+(\d{4})/);
-          if (m) dayNum = parseInt(m[2], 10);
-        }
-
-        if (dayNum != null) {
-          if (cutoffPeriod === '1st_half') matchesCutoff = dayNum <= 15;
-          if (cutoffPeriod === '2nd_half') matchesCutoff = dayNum >= 16;
-        } else if (rec.cutoff) {
-          matchesCutoff = rec.cutoff === cutoffPeriod;
-        }
-      }
-
-      return matchesMonth && matchesYear && matchesCutoff;
+      const matchesYear = !selectedYear || String(rec.year) === String(selectedYear);
+      return matchesMonth && matchesYear;
     });
-  }, [records, selectedMonth, selectedYear, cutoffPeriod]);
+  }, [records, selectedMonth, selectedYear]);
+
+  // Logged dates inside the active month for quick per-date selection in the modal
+  const loggedDatesInMonth = useMemo(() => {
+    const counts = new Map();
+    filteredRecords.forEach((rec) => {
+      const iso = resolveRecordIsoDate(rec);
+      if (iso) counts.set(iso, (counts.get(iso) || 0) + 1);
+    });
+    return Array.from(counts.entries())
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([iso, count]) => ({ iso, count }));
+  }, [filteredRecords]);
+
+  const pdfSelectedRecords = useMemo(() => {
+    if (!pdfStartDate && !pdfEndDate) return filteredRecords;
+    return filteredRecords.filter((rec) => {
+      const iso = resolveRecordIsoDate(rec);
+      if (!iso) return true;
+      if (pdfStartDate && iso < pdfStartDate) return false;
+      if (pdfEndDate && iso > pdfEndDate) return false;
+      if (excludedPdfDates.has(iso)) return false;
+      return true;
+    });
+  }, [filteredRecords, pdfStartDate, pdfEndDate, excludedPdfDates]);
+
+  const pdfCoverageLabel = useMemo(() => {
+    const s = pdfStartDate || monthBounds.startIso;
+    const e = pdfEndDate || monthBounds.endIso;
+    if (s === monthBounds.startIso && e === monthBounds.endIso && excludedPdfDates.size === 0) {
+      return cutoffLabel;
+    }
+    const fmt = (iso) => {
+      const [y, m, d] = iso.split('-').map(Number);
+      if (!y || !m || !d) return iso;
+      return `${months[m - 1]} ${String(d).padStart(2, '0')}, ${y}`;
+    };
+    if (s === e) return fmt(s);
+    const [sy, sm, sd] = s.split('-');
+    const [ey, em, ed] = e.split('-');
+    if (sy === ey && sm === em) {
+      return `${months[Number(sm) - 1]} ${sd}–${ed}, ${sy}`;
+    }
+    return `${fmt(s)} – ${fmt(e)}`;
+  }, [pdfStartDate, pdfEndDate, monthBounds, excludedPdfDates, cutoffLabel, months]);
+
+  const openDownloadModal = () => {
+    setPdfStartDate(monthBounds.startIso);
+    setPdfEndDate(monthBounds.endIso);
+    setExcludedPdfDates(new Set());
+    setShowDownloadModal(true);
+  };
 
   const [isExportingPdf, setIsExportingPdf] = useState(false);
 
-  // Handle Print / PDF Export
+  // Handle Print / PDF Export for selected dates
   const handlePrint = async () => {
     if (isExportingPdf) return;
+    const targetRecords = showDownloadModal ? pdfSelectedRecords : filteredRecords;
+    const targetLabel = showDownloadModal ? pdfCoverageLabel : cutoffLabel;
+    if (targetRecords.length === 0) {
+      setToastType('warning');
+      setToastMsg('No accomplishment records fall inside the selected dates.');
+      return;
+    }
     try {
       setIsExportingPdf(true);
       setToastType('info');
       setToastMsg('Generating official DAR report PDF...');
       let savedFilename = 'EVSU_COS_DAR.pdf';
       if (onDownload) {
-        const res = await onDownload(filteredRecords, cutoffLabel);
+        const res = await onDownload(targetRecords, targetLabel);
         if (typeof res === 'string') savedFilename = res;
       } else {
         savedFilename = await generateDarPdf({
@@ -218,11 +277,12 @@ export default function MonthlyReport({
           employeeName,
           employeeIdNumber,
           department: safeDeptName,
-          cutoffLabel,
-          records: filteredRecords,
+          cutoffLabel: targetLabel,
+          records: targetRecords,
           supervisorName: resolvedSupervisor,
         });
       }
+      setShowDownloadModal(false);
       setToastType('success');
       setToastMsg(`Successfully generated and downloaded DAR PDF: ${savedFilename}`);
     } catch (err) {
@@ -264,7 +324,6 @@ export default function MonthlyReport({
         <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '12px', fontSize: '10pt', borderBottom: '1px solid #000', paddingBottom: '6px' }}>
           <div><strong>Employee:</strong> {employeeName}</div>
           <div><strong>Department:</strong> {safeDeptName}</div>
-          <div><strong>Status:</strong> Contract of Service (COS)</div>
         </div>
       </div>
 
@@ -279,10 +338,16 @@ export default function MonthlyReport({
           <button
             type="button"
             className="btn btn-primary btn-sm"
-            onClick={handlePrint}
-            disabled={isExportingPdf}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: isExportingPdf ? 'not-allowed' : 'pointer' }}
-            title="Download official Daily Accomplishment Report as PDF"
+            onClick={openDownloadModal}
+            disabled={isExportingPdf || filteredRecords.length === 0}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              cursor: isExportingPdf || filteredRecords.length === 0 ? 'not-allowed' : 'pointer',
+              opacity: isExportingPdf || filteredRecords.length === 0 ? 0.65 : 1,
+            }}
+            title="Select dates and download official Daily Accomplishment Report as PDF"
           >
             <FileDown size={15} />
             <span>{isExportingPdf ? 'Generating PDF...' : downloadLabel}</span>
@@ -302,65 +367,14 @@ export default function MonthlyReport({
         </div>
       </div>
 
-      {/* Quincena Window Switcher & Filters (Hidden when printing) */}
-      <div className="card no-print" style={{ marginBottom: '20px', padding: '16px 20px' }}>
+      {/* Month & Year Filter Bar (Hidden when printing) */}
+      <div className="card no-print" style={{ marginBottom: '20px', padding: '14px 20px' }}>
         <div className="flex-between" style={{ gap: '16px', flexWrap: 'wrap', alignItems: 'center' }}>
-          {/* Spread-out Window Buttons */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-            <span style={{ fontWeight: 700, fontSize: '13px' }}>Window:</span>
-            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                onClick={() => setCutoffPeriod('1st_half')}
-                className={`btn btn-sm ${cutoffPeriod === '1st_half' ? 'btn-active' : ''}`}
-                style={{
-                  background: cutoffPeriod === '1st_half' ? 'var(--brand-700)' : '#f1f5f9',
-                  color: cutoffPeriod === '1st_half' ? '#fff' : 'var(--ink-700)',
-                  fontWeight: 600,
-                  border: 'none',
-                  padding: '6px 14px',
-                  borderRadius: '6px',
-                  cursor: 'pointer',
-                  transition: 'all 0.15s ease',
-                }}
-              >
-                1st Half (1st – 15th)
-              </button>
-              <button
-                type="button"
-                onClick={() => setCutoffPeriod('2nd_half')}
-                className={`btn btn-sm ${cutoffPeriod === '2nd_half' ? 'btn-active' : ''}`}
-                style={{
-                  background: cutoffPeriod === '2nd_half' ? 'var(--brand-700)' : '#f1f5f9',
-                  color: cutoffPeriod === '2nd_half' ? '#fff' : 'var(--ink-700)',
-                  fontWeight: 600,
-                  border: 'none',
-                  padding: '6px 14px',
-                  borderRadius: '6px',
-                  cursor: 'pointer',
-                  transition: 'all 0.15s ease',
-                }}
-              >
-                2nd Half (16th – End)
-              </button>
-              <button
-                type="button"
-                onClick={() => setCutoffPeriod('full_month')}
-                className={`btn btn-sm ${cutoffPeriod === 'full_month' ? 'btn-active' : ''}`}
-                style={{
-                  background: cutoffPeriod === 'full_month' ? 'var(--brand-700)' : '#f1f5f9',
-                  color: cutoffPeriod === 'full_month' ? '#fff' : 'var(--ink-700)',
-                  fontWeight: 600,
-                  border: 'none',
-                  padding: '6px 14px',
-                  borderRadius: '6px',
-                  cursor: 'pointer',
-                  transition: 'all 0.15s ease',
-                }}
-              >
-                Full Month
-              </button>
-            </div>
+            <Calendar size={16} color="var(--brand-700)" />
+            <span style={{ fontWeight: 700, fontSize: '13.5px', color: 'var(--ink-800)' }}>
+              Showing Full Month: {selectedMonth} {selectedYear}
+            </span>
           </div>
 
           {/* Month & Year Selectors */}
@@ -498,7 +512,7 @@ export default function MonthlyReport({
                           Period Has Not Started Yet
                         </div>
                         <div style={{ fontSize: '13px', color: 'var(--ink-500)', maxWidth: '440px', lineHeight: 1.5 }}>
-                          This quincena period ({cutoffLabel}) has not started yet. Accomplishments can be logged once this period begins.
+                          This month ({cutoffLabel}) has not started yet. Accomplishments can be logged once this period begins.
                         </div>
                       </div>
                     ) : (
@@ -533,8 +547,8 @@ export default function MonthlyReport({
       </div>
 
       {/* Official Signatures Section (Rendered for Print) */}
-      <div className="mar-print-signatures" style={{ display: 'none', marginTop: '40px' }}>
-        <div style={{ width: '30%', textAlign: 'center' }}>
+      <div className="mar-print-signatures" style={{ display: 'none', marginTop: '40px', justifyContent: 'space-around' }}>
+        <div style={{ width: '42%', textAlign: 'center' }}>
           <div style={{ fontSize: '10pt', marginBottom: '40px', fontWeight: 600 }}>Prepared By:</div>
           <div style={{ borderTop: '1px solid #000', paddingTop: '4px', fontWeight: 700, fontSize: '10pt' }}>
             {employeeName.toUpperCase()}
@@ -542,20 +556,12 @@ export default function MonthlyReport({
           <div style={{ fontSize: '9pt', color: '#444' }}>COS Employee / Personnel</div>
         </div>
 
-        <div style={{ width: '30%', textAlign: 'center' }}>
+        <div style={{ width: '42%', textAlign: 'center' }}>
           <div style={{ fontSize: '10pt', marginBottom: '40px', fontWeight: 600 }}>Noted &amp; Verified By:</div>
           <div style={{ borderTop: '1px solid #000', paddingTop: '4px', fontWeight: 700, fontSize: '10pt', whiteSpace: 'nowrap' }}>
             {resolvedSupervisor.toUpperCase()}
           </div>
           <div style={{ fontSize: '9pt', color: '#444' }}>Immediate Supervisor (Dept Head)</div>
-        </div>
-
-        <div style={{ width: '30%', textAlign: 'center' }}>
-          <div style={{ fontSize: '10pt', marginBottom: '40px', fontWeight: 600 }}>Approved &amp; Audited:</div>
-          <div style={{ borderTop: '1px solid #000', paddingTop: '4px', fontWeight: 700, fontSize: '10pt' }}>
-            HRMDO IN-CHARGE
-          </div>
-          <div style={{ fontSize: '9pt', color: '#444' }}>Human Resource Management Office</div>
         </div>
       </div>
 
@@ -626,6 +632,215 @@ export default function MonthlyReport({
                 onClick={() => setPreviewPhoto(null)}
               >
                 Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {showDownloadModal && (
+        <div
+          className="mar-no-print"
+          onClick={() => setShowDownloadModal(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.55)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 9999,
+            padding: '20px',
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: '#fff',
+              borderRadius: '14px',
+              width: '100%',
+              maxWidth: '540px',
+              boxShadow: '0 20px 45px rgba(0,0,0,0.22)',
+              overflow: 'hidden',
+              border: '1px solid var(--border, #e2e8f0)',
+            }}
+          >
+            <div style={{ padding: '18px 22px', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <div style={{ fontSize: '16px', fontWeight: 700, color: 'var(--ink-900, #0f172a)' }}>
+                  Select Dates for DAR PDF
+                </div>
+                <div style={{ fontSize: '12px', color: 'var(--ink-500, #64748b)', marginTop: '2px' }}>
+                  {cutoffLabel}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowDownloadModal(false)}
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  fontSize: '20px',
+                  lineHeight: 1,
+                  cursor: 'pointer',
+                  color: '#64748b',
+                  padding: '4px 8px',
+                }}
+                aria-label="Close modal"
+              >
+                ×
+              </button>
+            </div>
+
+            <div style={{ padding: '20px 22px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#475569', marginBottom: '6px' }}>
+                    From Date
+                  </label>
+                  <input
+                    type="date"
+                    value={pdfStartDate}
+                    min={monthBounds.startIso}
+                    max={pdfEndDate || monthBounds.endIso}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (!val) return;
+                      setPdfStartDate(val);
+                      if (pdfEndDate && val > pdfEndDate) {
+                        setPdfEndDate(val);
+                      }
+                    }}
+                    style={{
+                      width: '100%',
+                      padding: '8px 10px',
+                      borderRadius: '8px',
+                      border: '1px solid #cbd5e1',
+                      fontSize: '13px',
+                    }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#475569', marginBottom: '6px' }}>
+                    To Date
+                  </label>
+                  <input
+                    type="date"
+                    value={pdfEndDate}
+                    min={pdfStartDate || monthBounds.startIso}
+                    max={monthBounds.endIso}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (!val) return;
+                      setPdfEndDate(val);
+                      if (pdfStartDate && val < pdfStartDate) {
+                        setPdfStartDate(val);
+                      }
+                    }}
+                    style={{
+                      width: '100%',
+                      padding: '8px 10px',
+                      borderRadius: '8px',
+                      border: '1px solid #cbd5e1',
+                      fontSize: '13px',
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                  <span style={{ fontSize: '12px', fontWeight: 600, color: '#475569' }}>
+                    Logged Dates in Range (click to include/exclude)
+                  </span>
+                  {excludedPdfDates.size > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setExcludedPdfDates(new Set())}
+                      style={{
+                        background: 'transparent',
+                        border: 'none',
+                        color: 'var(--brand, #6d1d26)',
+                        fontSize: '12px',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        padding: 0,
+                      }}
+                    >
+                      Include All
+                    </button>
+                  )}
+                </div>
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', maxHeight: '180px', overflowY: 'auto', padding: '2px' }}>
+                  {loggedDatesInMonth.filter(({ iso }) => (!pdfStartDate || iso >= pdfStartDate) && (!pdfEndDate || iso <= pdfEndDate)).length === 0 ? (
+                    <div style={{ fontSize: '12px', color: '#64748b', fontStyle: 'italic' }}>
+                      No accomplishment records logged in this date range.
+                    </div>
+                  ) : (
+                    loggedDatesInMonth
+                      .filter(({ iso }) => (!pdfStartDate || iso >= pdfStartDate) && (!pdfEndDate || iso <= pdfEndDate))
+                      .map(({ iso, count }) => {
+                        const isIncluded = !excludedPdfDates.has(iso);
+                        const label = new Date(`${iso}T00:00:00`).toLocaleDateString('en-US', {
+                          month: 'short',
+                          day: 'numeric',
+                        });
+                        return (
+                          <button
+                            key={iso}
+                            type="button"
+                            onClick={() => {
+                              setExcludedPdfDates((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(iso)) next.delete(iso);
+                                else next.add(iso);
+                                return next;
+                              });
+                            }}
+                            style={{
+                              padding: '6px 11px',
+                              borderRadius: '999px',
+                              fontSize: '12px',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              border: isIncluded ? '1px solid var(--brand, #6d1d26)' : '1px solid #cbd5e1',
+                              background: isIncluded ? 'var(--brand, #6d1d26)' : '#f8fafc',
+                              color: isIncluded ? '#fff' : '#64748b',
+                            }}
+                          >
+                            {label} ({count})
+                          </button>
+                        );
+                      })
+                  )}
+                </div>
+              </div>
+
+              <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '10px 12px', fontSize: '12px', color: '#334155', display: 'flex', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
+                <span><strong>Coverage:</strong> {pdfCoverageLabel}</span>
+                <span><strong>Selected:</strong> {pdfSelectedRecords.length} record(s)</span>
+              </div>
+            </div>
+
+            <div style={{ padding: '14px 22px', borderTop: '1px solid #e2e8f0', display: 'flex', justifyContent: 'flex-end', gap: '10px', background: '#f8fafc' }}>
+              <button
+                type="button"
+                className="btn-outline"
+                onClick={() => setShowDownloadModal(false)}
+                disabled={isExportingPdf}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={isExportingPdf || pdfSelectedRecords.length === 0}
+                onClick={async () => {
+                  await handlePrint();
+                  setShowDownloadModal(false);
+                }}
+              >
+                {isExportingPdf ? 'Generating PDF...' : `Download PDF (${pdfSelectedRecords.length})`}
               </button>
             </div>
           </div>

@@ -23,7 +23,6 @@ class MonthlyReportScreen extends StatefulWidget {
 
 class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
   final _now = DateTime.now();
-  String _cutoff = '1st_half';
   late String _month = monthNames[_now.month - 1];
   late String _year = '${_now.year}';
   List<Map<String, dynamic>> _records = [];
@@ -48,7 +47,7 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
     });
     try {
       final data = await Api.instance.darMonthly(
-          userId: user.id, monthName: _month, year: int.parse(_year), cutoff: _cutoff);
+          userId: user.id, monthName: _month, year: int.parse(_year), cutoff: 'full_month');
       if (mounted) setState(() => _records = data.map((e) => Map<String, dynamic>.from(e as Map)).toList());
     } catch (e) {
       if (mounted) {
@@ -70,20 +69,41 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
     return set.toList()..sort((a, b) => b.compareTo(a));
   }
 
-  String get _cutoffLabel {
+  int get _daysInSelectedMonth {
     final idx = monthNames.indexOf(_month);
-    final days = DateTime(int.parse(_year), idx + 2, 0).day;
-    if (_cutoff == '1st_half') return '$_month 01–15, $_year (1st Quincena)';
-    if (_cutoff == '2nd_half') return '$_month 16–$days, $_year (2nd Quincena)';
-    return '$_month 01–$days, $_year (Full Month)';
+    return DateTime(int.parse(_year), idx + 2, 0).day;
   }
+
+  DateTime get _monthStartDate {
+    final idx = monthNames.indexOf(_month) + 1;
+    return DateTime(int.parse(_year), idx, 1);
+  }
+
+  DateTime get _monthEndDate {
+    final idx = monthNames.indexOf(_month) + 1;
+    return DateTime(int.parse(_year), idx, _daysInSelectedMonth);
+  }
+
+  String _isoOfDate(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  String _formatPeriodLabel(DateTime start, DateTime end) {
+    final startDay = start.day.toString().padLeft(2, '0');
+    final endDay = end.day.toString().padLeft(2, '0');
+    if (start.year == end.year && start.month == end.month) {
+      if (start.day == end.day) return '$_month $startDay, $_year';
+      return '${monthNames[start.month - 1]} $startDay–$endDay, ${start.year}';
+    }
+    return '${monthNames[start.month - 1]} $startDay, ${start.year} – ${monthNames[end.month - 1]} $endDay, ${end.year}';
+  }
+
+  String get _monthCoverageLabel => '$_month 01–${_daysInSelectedMonth.toString().padLeft(2, '0')}, $_year';
 
   bool get _isFuture {
     final y = int.parse(_year);
     final m = monthNames.indexOf(_month) + 1;
     if (y != _now.year) return y > _now.year;
-    if (m != _now.month) return m > _now.month;
-    return _cutoff == '2nd_half' && _now.day < 16;
+    return m > _now.month;
   }
 
   int? _dayOf(Map<String, dynamic> r) {
@@ -97,22 +117,170 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
     return m != null ? int.parse(m.group(2)!) : null;
   }
 
+  String _isoOfRecord(Map<String, dynamic> r) {
+    final log = r['logDate']?.toString() ?? '';
+    if (RegExp(r'^\d{4}-\d{2}-\d{2}').hasMatch(log)) return log.substring(0, 10);
+    final d = _dayOf(r);
+    if (d != null) {
+      final mIdx = monthNames.indexOf('${r['month'] ?? _month}') + 1;
+      final yr = '${r['year'] ?? _year}';
+      if (mIdx > 0) return '$yr-${mIdx.toString().padLeft(2, '0')}-${d.toString().padLeft(2, '0')}';
+    }
+    return '';
+  }
+
   List<Map<String, dynamic>> get _filtered => _records.where((r) {
         if (r['month'] != null && r['month'] != _month) return false;
         if (r['year'] != null && '${r['year']}' != _year) return false;
-        if (_cutoff == 'full_month') return true;
-        final d = _dayOf(r);
-        if (d != null) return _cutoff == '1st_half' ? d <= 15 : d >= 16;
-        if (r['cutoff'] != null) return r['cutoff'] == _cutoff;
         return true;
       }).toList();
 
-  Future<void> _print() async {
+  Future<void> _openDownloadModal() async {
+    if (_filtered.isEmpty) return;
+    DateTime startDate = _monthStartDate;
+    DateTime endDate = _monthEndDate;
+    final excludedIso = <String>{};
+
+    final loggedIsos = _filtered.map(_isoOfRecord).where((e) => e.isNotEmpty).toSet().toList()..sort();
+
+    List<Map<String, dynamic>> computeSelectedRows() {
+      final sIso = _isoOfDate(startDate);
+      final eIso = _isoOfDate(endDate);
+      return _filtered.where((r) {
+        final iso = _isoOfRecord(r);
+        if (iso.isEmpty) return true;
+        if (iso.compareTo(sIso) < 0 || iso.compareTo(eIso) > 0) return false;
+        if (excludedIso.contains(iso)) return false;
+        return true;
+      }).toList();
+    }
+
+    final result = await showDialog<(List<Map<String, dynamic>>, String)?>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          final selectedRows = computeSelectedRows();
+          final coverageLabel = _formatPeriodLabel(startDate, endDate);
+          final sIso = _isoOfDate(startDate);
+          final eIso = _isoOfDate(endDate);
+          final inRangeDates = loggedIsos.where((d) => d.compareTo(sIso) >= 0 && d.compareTo(eIso) <= 0).toList();
+
+          return AlertDialog(
+            titlePadding: const EdgeInsets.fromLTRB(20, 16, 12, 0),
+            contentPadding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+            title: Row(children: [
+              const Icon(Icons.picture_as_pdf_outlined, color: AppColors.brand700, size: 20),
+              const SizedBox(width: 8),
+              const Expanded(child: Text('Download DAR Report (PDF)', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
+              IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close, size: 18)),
+            ]),
+            content: SingleChildScrollView(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                Text('Select the dates from $_month $_year to include in your DAR PDF export.',
+                    style: const TextStyle(fontSize: 12.5, color: AppColors.ink500)),
+                const SizedBox(height: 12),
+                Row(children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () async {
+                        final picked = await showDatePicker(
+                          context: ctx,
+                          initialDate: startDate,
+                          firstDate: _monthStartDate,
+                          lastDate: _monthEndDate,
+                        );
+                        if (picked != null) {
+                          setDialogState(() {
+                            startDate = picked;
+                            if (endDate.isBefore(picked)) endDate = picked;
+                            excludedIso.clear();
+                          });
+                        }
+                      },
+                      icon: const Icon(Icons.calendar_today, size: 14),
+                      label: Text('From: ${_isoOfDate(startDate)}', style: const TextStyle(fontSize: 12)),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () async {
+                        final picked = await showDatePicker(
+                          context: ctx,
+                          initialDate: endDate,
+                          firstDate: _monthStartDate,
+                          lastDate: _monthEndDate,
+                        );
+                        if (picked != null) {
+                          setDialogState(() {
+                            endDate = picked;
+                            if (startDate.isAfter(picked)) startDate = picked;
+                            excludedIso.clear();
+                          });
+                        }
+                      },
+                      icon: const Icon(Icons.calendar_today, size: 14),
+                      label: Text('To: ${_isoOfDate(endDate)}', style: const TextStyle(fontSize: 12)),
+                    ),
+                  ),
+                ]),
+                if (inRangeDates.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  const Text('Logged Dates Included:', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                  const SizedBox(height: 6),
+                  Wrap(spacing: 6, runSpacing: 6, children: [
+                    for (final iso in inRangeDates)
+                      FilterChip(
+                        label: Text(iso.substring(5), style: const TextStyle(fontSize: 11.5)),
+                        selected: !excludedIso.contains(iso),
+                        onSelected: (sel) => setDialogState(() {
+                          if (sel) {
+                            excludedIso.remove(iso);
+                          } else {
+                            excludedIso.add(iso);
+                          }
+                        }),
+                      ),
+                  ]),
+                ],
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: AppColors.bg,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: AppColors.line),
+                  ),
+                  child: Text(
+                    'Coverage: $coverageLabel\nSelected records: ${selectedRows.length}',
+                    style: const TextStyle(fontSize: 12, color: AppColors.ink800, height: 1.4),
+                  ),
+                ),
+              ]),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+              ElevatedButton(
+                onPressed: selectedRows.isEmpty ? null : () => Navigator.pop(ctx, (selectedRows, coverageLabel)),
+                child: Text('Download PDF (${selectedRows.length})'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    if (result != null) {
+      await _print(result.$1, result.$2);
+    }
+  }
+
+  Future<void> _print(List<Map<String, dynamic>> rows, String coverageLabel) async {
     final user = AppScope.read(context).user!;
     setState(() => _printing = true);
     try {
       final seal = pw.MemoryImage((await rootBundle.load('assets/images/evsu-seal.png')).buffer.asUint8List());
-      final rows = _filtered;
       final photos = <int, pw.ImageProvider>{};
       for (var i = 0; i < rows.length; i++) {
         final url = rows[i]['photoEvidenceUrl']?.toString();
@@ -121,7 +289,7 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
           photos[i] = await networkImage(url);
         } catch (_) {}
       }
-      final doc = _buildPdf(user, rows, photos, seal);
+      final doc = _buildPdf(user, rows, photos, seal, coverageLabel);
       await Printing.layoutPdf(
         name: 'DAR_Report_${user.fullName.replaceAll(' ', '_')}_${_month}_$_year.pdf',
         onLayout: (_) async => doc.save(),
@@ -142,7 +310,7 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
       .replaceAll(RegExp(r'[^\x00-\xFF]'), '');
 
   pw.Document _buildPdf(CurrentUser user, List<Map<String, dynamic>> rows, Map<int, pw.ImageProvider> photos,
-      pw.ImageProvider seal) {
+      pw.ImageProvider seal, String coverageLabel) {
     final doc = pw.Document(title: 'Individual Accomplishment Report (DAR)', author: user.fullName);
     const maroon = PdfColor.fromInt(0xFF8B0000);
     pw.Widget cell(String text, {bool bold = false}) => pw.Padding(
@@ -190,7 +358,7 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
           child: pw.Column(children: [
             pw.Text('INDIVIDUAL ACCOMPLISHMENT REPORT (DAR)',
                 style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold)),
-            pw.Text('Coverage Period: ${_pdfText(_cutoffLabel)}', style: const pw.TextStyle(fontSize: 9.5)),
+            pw.Text('Coverage Period: ${_pdfText(coverageLabel)}', style: const pw.TextStyle(fontSize: 9.5)),
           ]),
         ),
         pw.SizedBox(height: 10),
@@ -200,7 +368,6 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
           child: pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
             pw.Text('Employee: ${_pdfText(user.fullName)}', style: const pw.TextStyle(fontSize: 9.5)),
             pw.Text('Department: ${_pdfText(user.department)}', style: const pw.TextStyle(fontSize: 9.5)),
-            pw.Text('Status: Contract of Service (COS)', style: const pw.TextStyle(fontSize: 9.5)),
           ]),
         ),
         pw.SizedBox(height: 10),
@@ -256,7 +423,6 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
         pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
           signature('Prepared By:', user.fullName.toUpperCase(), 'COS Employee / Personnel'),
           signature('Noted & Verified By:', 'DEPARTMENT HEAD', user.department),
-          signature('Approved & Audited:', 'HRMDO IN-CHARGE', 'Human Resource Management Office'),
         ]),
       ],
     ));
@@ -321,11 +487,11 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
         PageHeader(
           title: 'Accumulated DAR Logs',
           subtitle:
-              '${user.department} — Official quincena compilation of verified daily accomplishment reports for ${user.fullName}.',
+              '${user.department} — Official monthly compilation of verified daily accomplishment reports for ${user.fullName}.',
           onBack: () => state.navigate('dashboard'),
           actions: [
             ElevatedButton.icon(
-              onPressed: _printing ? null : _print,
+              onPressed: _printing || rows.isEmpty ? null : _openDownloadModal,
               icon: _printing
                   ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                   : const Icon(Icons.print_outlined, size: 17),
@@ -335,21 +501,6 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
         ),
         AppCard(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Window:', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-            const SizedBox(height: 8),
-            ChoiceChips<String>(
-              options: const [
-                ('1st_half', '1st Half (1st – 15th)'),
-                ('2nd_half', '2nd Half (16th – End)'),
-                ('full_month', 'Full Month'),
-              ],
-              value: _cutoff,
-              onChanged: (v) {
-                _cutoff = v;
-                _load();
-              },
-            ),
-            const SizedBox(height: 12),
             const Text('Month:', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
             const SizedBox(height: 8),
             Row(children: [
@@ -390,7 +541,7 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(18, 16, 18, 10),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                CardTitle('Daily Accomplishment Records ($_cutoffLabel)', bottom: 2),
+                CardTitle('Daily Accomplishment Records ($_monthCoverageLabel)', bottom: 2),
                 MutedText('Showing ${rows.length} verified task accomplishment record(s)'),
               ]),
             ),
@@ -403,17 +554,17 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
                       icon: Icons.calendar_month_outlined,
                       title: 'Period Has Not Started Yet',
                       message:
-                          'This quincena period ($_cutoffLabel) has not started yet. Accomplishments can be logged once this period begins.')
+                          'This month ($_monthCoverageLabel) has not started yet. Accomplishments can be logged once this period begins.')
                   : EmptyState(
                       icon: Icons.description_outlined,
                       title: 'No Accomplishment Records Logged',
-                      message: 'No daily accomplishment reports were submitted for this period ($_cutoffLabel).')
+                      message: 'No daily accomplishment reports were submitted for this period ($_monthCoverageLabel).')
             else ...[
               for (final r in rows) _DarTile(row: r, onPhoto: () => _showPhoto(r)),
               Container(
                 color: AppColors.surfaceMuted,
                 padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
-                child: MutedText('Total entries displayed: ${rows.length} verified logs • Period: $_cutoffLabel', size: 12),
+                child: MutedText('Total entries displayed: ${rows.length} verified logs • Period: $_monthCoverageLabel', size: 12),
               ),
             ],
           ]),
