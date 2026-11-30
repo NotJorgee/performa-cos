@@ -1008,7 +1008,7 @@ export default function EmployeeAttendance({ currentUser, onBack = null, onNavig
                           : [1, 2, 3, 4, 5]
                         ).map((h) => (
                           <option key={h} value={h}>
-                            {h}.0 {h === 1 ? 'Hour' : 'Hours'} ({(h * makeupRate).toFixed(1)}h @ {makeupRate}x)
+                            {h}.0 {h === 1 ? 'Hour' : 'Hours'}
                           </option>
                         ))}
                       </select>

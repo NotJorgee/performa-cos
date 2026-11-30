@@ -52,7 +52,6 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
 
   bool get _isWeekendMakeup => _start != null && (_start!.weekday == DateTime.saturday || _start!.weekday == DateTime.sunday);
   bool get _isNonWorkingMakeup => _isWeekendMakeup || (_selectedDateHoliday?['is_work_suspended'] == true);
-  double get _makeupRate => _isNonWorkingMakeup ? 1.5 : 1.0;
 
   int _countOffsetWorkdays(DateTime? s, DateTime? e) {
     if (s == null) return 0;
@@ -699,7 +698,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                     isExpanded: true,
                     items: [
                       for (final h in (_isNonWorkingMakeup || _start == null ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 2, 3, 4, 5]))
-                        DropdownMenuItem(value: h, child: Text('$h.0h (@ ${_makeupRate}x)')),
+                        DropdownMenuItem(value: h, child: Text('$h.0 ${h == 1 ? 'Hour' : 'Hours'}')),
                     ],
                     onChanged: (v) => setState(() => _makeupHours = v ?? _makeupHours),
                   ),
