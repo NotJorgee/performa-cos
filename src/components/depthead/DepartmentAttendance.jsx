@@ -216,12 +216,9 @@ export default function DepartmentAttendance({ currentUser, onBack = null, initi
       {/* Header */}
       <div className="flex-between" style={{ marginBottom: '22px' }}>
         <div>
-          <h1 style={{ margin: '0 0 4px', display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <Users size={28} color="var(--brand-700)" /> Department Campus Presence Radar
+          <h1 style={{ margin: '0 0 6px', display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <Users size={28} color="var(--brand-700)" /> Campus Presence Radar
           </h1>
-          <div className="muted" style={{ fontSize: '12.5px' }}>
-            Supplementary work-hours presence monitor (6:00 AM – 6:00 PM PHT &bull; Shift grace buffer 7:20 / 8:20 AM &bull; Does not replace biometric DTR)
-          </div>
           {supervisedDepts.length > 1 && (
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '6px' }}>
               <span style={{ fontSize: '12px', color: 'var(--ink-500)', fontWeight: 600 }}>Department:</span>
