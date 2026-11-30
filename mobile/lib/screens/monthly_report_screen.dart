@@ -499,50 +499,45 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
             ),
           ],
         ),
-        AppCard(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Month:', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-            const SizedBox(height: 8),
-            Row(children: [
-              Expanded(
-                flex: 3,
-                child: DropdownButtonFormField<String>(
-                  initialValue: _month,
-                  isExpanded: true,
-                  items: [for (final m in monthNames) DropdownMenuItem(value: m, child: Text(m))],
-                  onChanged: (v) {
-                    if (v == null) return;
-                    _month = v;
-                    _load();
-                  },
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                flex: 2,
-                child: DropdownButtonFormField<String>(
-                  initialValue: _year,
-                  isExpanded: true,
-                  items: [for (final y in _years) DropdownMenuItem(value: y, child: Text(y))],
-                  onChanged: (v) {
-                    if (v == null) return;
-                    _year = v;
-                    _load();
-                  },
-                ),
-              ),
-            ]),
-          ]),
-        ),
         if (_error != null) FlashBanner(_error!),
         AppCard(
           padding: EdgeInsets.zero,
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(18, 16, 18, 10),
+              padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                CardTitle('Daily Accomplishment Records ($_monthCoverageLabel)', bottom: 2),
-                MutedText('Showing ${rows.length} verified task accomplishment record(s)'),
+                const CardTitle('Daily Accomplishment Records', bottom: 10),
+                Row(children: [
+                  const Text('Month:', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 3,
+                    child: DropdownButtonFormField<String>(
+                      initialValue: _month,
+                      isExpanded: true,
+                      items: [for (final m in monthNames) DropdownMenuItem(value: m, child: Text(m))],
+                      onChanged: (v) {
+                        if (v == null) return;
+                        _month = v;
+                        _load();
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 2,
+                    child: DropdownButtonFormField<String>(
+                      initialValue: _year,
+                      isExpanded: true,
+                      items: [for (final y in _years) DropdownMenuItem(value: y, child: Text(y))],
+                      onChanged: (v) {
+                        if (v == null) return;
+                        _year = v;
+                        _load();
+                      },
+                    ),
+                  ),
+                ]),
               ]),
             ),
             const Divider(height: 1),

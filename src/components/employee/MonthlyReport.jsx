@@ -367,18 +367,31 @@ export default function MonthlyReport({
         </div>
       </div>
 
-      {/* Month & Year Filter Bar (Hidden when printing) */}
-      <div className="card no-print" style={{ marginBottom: '20px', padding: '14px 20px' }}>
-        <div className="flex-between" style={{ gap: '16px', flexWrap: 'wrap', alignItems: 'center' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-            <Calendar size={16} color="var(--brand-700)" />
-            <span style={{ fontWeight: 700, fontSize: '13.5px', color: 'var(--ink-800)' }}>
-              Showing Full Month: {selectedMonth} {selectedYear}
-            </span>
+      {fetchError && (
+        <div className="flash flash-danger no-print" style={{ marginBottom: '16px' }}>
+          {fetchError}
+        </div>
+      )}
+
+      {/* Compiled Accomplishment Table Card */}
+      <div className="card mar-table-card" style={{ padding: 0, overflow: 'hidden' }}>
+        <div
+          className="flex-between no-print"
+          style={{
+            padding: '16px 20px',
+            borderBottom: '1px solid var(--line)',
+            background: '#fff',
+            gap: '12px',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+          }}
+        >
+          <div className="card-title" style={{ margin: 0, fontSize: '16px' }}>
+            Daily Accomplishment Records
           </div>
 
           {/* Month & Year Selectors */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
             <span style={{ fontWeight: 700, fontSize: '13px' }}>Month:</span>
             <select
               className="form-control"
@@ -401,26 +414,6 @@ export default function MonthlyReport({
                 <option key={y} value={y}>{y}</option>
               ))}
             </select>
-          </div>
-        </div>
-      </div>
-
-      {fetchError && (
-        <div className="flash flash-danger no-print" style={{ marginBottom: '16px' }}>
-          {fetchError}
-        </div>
-      )}
-
-      {/* Compiled Accomplishment Table Card */}
-      <div className="card mar-table-card" style={{ padding: 0, overflow: 'hidden' }}>
-        <div className="flex-between no-print" style={{ padding: '16px 20px', borderBottom: '1px solid var(--line)', background: '#fff' }}>
-          <div>
-            <div className="card-title" style={{ margin: 0, fontSize: '16px' }}>
-              Daily Accomplishment Records ({cutoffLabel})
-            </div>
-            <span className="muted" style={{ fontSize: '12.5px' }}>
-              Showing {filteredRecords.length} verified task accomplishment record(s)
-            </span>
           </div>
         </div>
 
