@@ -89,6 +89,7 @@ export default function LivePresenceMapRoster({
   const fenceLayerRef = useRef(null);
   const markerLayerRef = useRef(null);
   const markerByIdRef = useRef(new Map());
+  const hasCenteredRef = useRef(false);
 
   const [campuses, setCampuses] = useState([]);
   const [tileMode, setTileMode] = useState('streets');
@@ -148,9 +149,15 @@ export default function LivePresenceMapRoster({
     const url =
       tileMode === 'satellite'
         ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
-        : 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
+        : 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
 
-    tileLayerRef.current = L.tileLayer(url, { maxZoom: 20 }).addTo(map);
+    tileLayerRef.current = L.tileLayer(url, {
+      maxZoom: 19,
+      attribution:
+        tileMode === 'satellite'
+          ? 'Tiles &copy; Esri'
+          : '&copy; OpenStreetMap contributors',
+    }).addTo(map);
   }, [tileMode]);
 
   // Draw read-only campus geofence polygons / circles
@@ -160,7 +167,6 @@ export default function LivePresenceMapRoster({
     if (!layer || !map) return;
 
     layer.clearLayers();
-    const boundsPoints = [];
 
     campuses.forEach((site) => {
       if (site.enforceGeofence === false) return;
@@ -174,7 +180,6 @@ export default function LivePresenceMapRoster({
         })
           .bindTooltip(escapeHtml(site.name), { sticky: false })
           .addTo(layer);
-        site.polygonCoords.forEach((pt) => boundsPoints.push(pt));
       } else if (site.latitude != null && site.longitude != null) {
         L.circle([site.latitude, site.longitude], {
           radius: site.radiusM || 300,
@@ -186,16 +191,21 @@ export default function LivePresenceMapRoster({
         })
           .bindTooltip(escapeHtml(site.name), { sticky: false })
           .addTo(layer);
-        boundsPoints.push([site.latitude, site.longitude]);
       }
     });
 
-    if (boundsPoints.length > 0 && roster.every((r) => r.presence_state !== 'on_campus')) {
+    if (!hasCenteredRef.current && campuses.length > 0) {
+      hasCenteredRef.current = true;
+      const primary = campuses.find((c) => c.isPrimary) || campuses[0];
       try {
-        map.fitBounds(L.latLngBounds(boundsPoints), { padding: [28, 28], maxZoom: 17 });
+        if (primary.boundaryType === 'polygon' && Array.isArray(primary.polygonCoords) && primary.polygonCoords.length >= 3) {
+          map.fitBounds(L.latLngBounds(primary.polygonCoords), { padding: [32, 32], maxZoom: 17 });
+        } else if (primary.latitude != null && primary.longitude != null) {
+          map.setView([primary.latitude, primary.longitude], 17);
+        }
       } catch (_) {}
     }
-  }, [campuses, roster]);
+  }, [campuses]);
 
   const sortedFilteredRoster = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
