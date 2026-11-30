@@ -440,7 +440,7 @@ class EvaluationTemplateOut(BaseModel):
 
 
 class PredictiveTextRequest(BaseModel):
-    context_type: str = "evaluation"  # "evaluation" | "dar" | "leave" | "leave_review" | "overtime" | "overtime_review" | "official_business" | "ob_review" | "fast_track" | "hr_renewal" | "exit_reason"
+    context_type: str = "evaluation"  # "evaluation" | "dar" | "makeup_duty" | "makeup_review" | "use_banked_hours" | "offset_review" | "leave" | "leave_review" | "overtime" | "overtime_review" | "official_business" | "ob_review" | "fast_track" | "hr_renewal" | "exit_reason"
     current_text: str = ""
     field_name: Optional[str] = "strengths"
     employee_role: Optional[str] = "COS Personnel"

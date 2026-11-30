@@ -502,6 +502,14 @@ export const api = {
       const qs = q.toString();
       return request(`/attendance/holidays${qs ? `?${qs}` : ''}`);
     },
+    getMakeupBalance: (params = {}) => {
+      const q = new URLSearchParams();
+      if (params.employee_id) q.append('employee_id', params.employee_id);
+      if (params.month) q.append('month', params.month);
+      if (params.year) q.append('year', params.year);
+      const qs = q.toString();
+      return request(`/attendance/makeup-balance${qs ? `?${qs}` : ''}`);
+    },
     createHoliday: (data) => request('/attendance/holidays', { method: 'POST', body: JSON.stringify(data) }),
     deleteHoliday: (holidayId) => request(`/attendance/holidays/${holidayId}`, { method: 'DELETE' }),
   },

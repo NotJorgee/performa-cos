@@ -85,7 +85,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       if (t == null) return 'Checking status...';
       if (t['has_timed_out'] == true) return 'Timed Out (${t['time_out']})';
       if (t['has_timed_in'] == true) return 'Timed In (${t['time_in']})';
-      if (t['on_approved_leave'] == true) return 'On Leave (${t['leave_type']})';
+      if (t['on_approved_leave'] == true) return '${t['status'] ?? t['leave_type']}';
       if (t['is_contract_active'] == false) {
         return t['contract_state'] == 'EXPIRED' ? 'Contract Expired' : 'Awaiting Contract';
       }
@@ -203,7 +203,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               value: _today == null ? null : attendanceText(),
               valueColor: _today?['has_timed_in'] == true ? AppColors.green700 : AppColors.amber600,
               valueSize: 19,
-              linkText: 'Clock In / Out & Apply Leave',
+              linkText: 'Clock In / Out & Shift Requests',
               onTap: () => state.navigate('employee_attendance'),
             ),
             _StatCard(

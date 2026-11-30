@@ -413,7 +413,7 @@ class AttendanceLog(Base):
 
 
 # ---------------------------------------------------------------------------
-# LeaveRequest (COS Leave Application & Dept Head Approval Workflow)
+# LeaveRequest (COS Time, Make-Up Duty, Banked Hours & OB Request Workflow)
 # ---------------------------------------------------------------------------
 class LeaveRequest(Base):
     __tablename__ = "leave_request"
@@ -421,11 +421,15 @@ class LeaveRequest(Base):
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("user_account.id"), nullable=False, index=True)
     department_id = Column(Integer, ForeignKey("department.id"), nullable=True)
-    leave_type = Column(String(100), nullable=False)  # 'Sick Leave' | 'Emergency Leave' | 'Official Business (OB)' | 'Bereavement' | 'Leave Without Pay'
+    leave_type = Column(String(100), nullable=False)  # 'Make-Up Duty' | 'Use Banked Hours' | 'Official Business (OB)'
+    request_kind = Column(String(50), nullable=True)  # 'MAKEUP_DUTY' | 'USE_BANKED_HOURS' | 'OFFICIAL_BUSINESS'
     start_date = Column(Date, nullable=False)
     end_date = Column(Date, nullable=False)
     days_count = Column(Integer, default=1)
     hours = Column(Float, nullable=True)
+    multiplier = Column(Float, nullable=True)  # 1.0 weekday | 1.5 weekend/holiday (CSC-DBM JC No. 2, s. 2004)
+    credited_hours = Column(Float, default=0.0, nullable=True)  # Actual banked hours credited after Time-Out
+    credited_at = Column(DateTime, nullable=True)
     reason = Column(Text, nullable=False)
     attachment_url = Column(String(500), nullable=True)
     status = Column(String(50), default="PENDING_DEPT_HEAD")  # 'PENDING_DEPT_HEAD' | 'APPROVED' | 'REJECTED' | 'CANCELLED'

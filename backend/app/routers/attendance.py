@@ -32,7 +32,7 @@ class PunchRequest(BaseModel):
 
 
 class LeaveApplyRequest(BaseModel):
-    leave_type: str  # 'Sick Leave' | 'Emergency Leave' | 'Official Business (OB)' | 'Overtime (OT)' | 'Bereavement' | 'Leave Without Pay'
+    leave_type: str  # 'Make-Up Duty' | 'Use Banked Hours' | 'Official Business (OB)'
     start_date: str  # 'YYYY-MM-DD'
     end_date: Optional[str] = None  # 'YYYY-MM-DD' (defaults to start_date if omitted)
     reason: str
@@ -140,6 +140,213 @@ def resolve_normalized_time_in(
         return (credited_dt.strftime("%I:%M %p"), True, early_mins)
 
     return (time_in_dt.strftime("%I:%M %p"), False, 0)
+
+
+# ---------------------------------------------------------------------------
+# COS Make-Up Duty, Banked Hours & Official Business (OB) Policy Engine
+# (CSC-DBM JC No. 2, s. 2004 / JC No. 2, s. 2015 & COA Res. No. 2021-044)
+# ---------------------------------------------------------------------------
+CATEGORY_MAKEUP = "Make-Up Duty"
+CATEGORY_OFFSET = "Use Banked Hours"
+CATEGORY_OB = "Official Business (OB)"
+
+VALID_COS_CATEGORIES = {
+    CATEGORY_MAKEUP: "MAKEUP_DUTY",
+    CATEGORY_OFFSET: "USE_BANKED_HOURS",
+    CATEGORY_OB: "OFFICIAL_BUSINESS",
+}
+
+MONTHLY_ACCRUAL_CAP = 40.0
+TOTAL_BALANCE_CAP = 120.0
+MAX_WEEKDAY_MAKEUP_HOURS = 5.0
+MAX_NONWORKING_MAKEUP_HOURS = 12.0
+
+
+def resolve_request_kind(leave_type: Optional[str], db_kind: Optional[str] = None) -> str:
+    """Normalizes stored request category/kind to canonical MAKEUP_DUTY, USE_BANKED_HOURS, or OFFICIAL_BUSINESS."""
+    if db_kind in ("MAKEUP_DUTY", "USE_BANKED_HOURS", "OFFICIAL_BUSINESS"):
+        return db_kind
+    low = (leave_type or "").lower()
+    if "make-up" in low or "makeup" in low or "overtime" in low:
+        return "MAKEUP_DUTY"
+    if "banked" in low or "offset" in low:
+        return "USE_BANKED_HOURS"
+    if "official business" in low or low == "ob" or "(ob)" in low:
+        return "OFFICIAL_BUSINESS"
+    return "LEGACY_LEAVE"
+
+
+def is_non_working_day(target_date: datetime.date, db: Session) -> Tuple[bool, Optional[str]]:
+    """Checks if target_date is a Weekend (Sat/Sun) or suspended InstitutionalHoliday."""
+    holiday = (
+        db.query(models.InstitutionalHoliday)
+        .filter(models.InstitutionalHoliday.holiday_date == target_date)
+        .first()
+    )
+    if holiday and holiday.is_work_suspended:
+        return True, holiday.name
+    if target_date.weekday() in (5, 6):
+        return True, target_date.strftime("%A")
+    return False, None
+
+
+def get_working_days_in_range(start_d: datetime.date, end_d: datetime.date, db: Session) -> List[datetime.date]:
+    """Returns regular working days inside [start_d, end_d] (excluding weekends & suspended holidays)."""
+    holidays = (
+        db.query(models.InstitutionalHoliday)
+        .filter(
+            models.InstitutionalHoliday.holiday_date >= start_d,
+            models.InstitutionalHoliday.holiday_date <= end_d,
+            models.InstitutionalHoliday.is_work_suspended == True,
+        )
+        .all()
+    )
+    holiday_dates = {h.holiday_date for h in holidays}
+    workdays: List[datetime.date] = []
+    cur = start_d
+    while cur <= end_d:
+        if cur.weekday() not in (5, 6) and cur not in holiday_dates:
+            workdays.append(cur)
+        cur += datetime.timedelta(days=1)
+    return workdays
+
+
+def compute_makeup_balance(
+    user_id: int,
+    db: Session,
+    target_month: Optional[int] = None,
+    target_year: Optional[int] = None,
+    exclude_request_id: Optional[int] = None,
+) -> dict:
+    """
+    Computes an employee's strict COA-compliant Make-Up Duty banked hours ledger:
+    - earned_hours: credited_hours from APPROVED MAKEUP_DUTY requests (populated only after Time-Out).
+    - spent_hours: hours from APPROVED USE_BANKED_HOURS requests.
+    - pending_deduction_hours: hours reserved by PENDING_DEPT_HEAD USE_BANKED_HOURS requests.
+    - Enforces 40h monthly accrual cap and 120h total balance cap (CSC-DBM JC No. 2, s. 2004).
+    """
+    pht_today = get_pht_now().date()
+    mo = target_month or pht_today.month
+    yr = target_year or pht_today.year
+
+    reqs = (
+        db.query(models.LeaveRequest)
+        .filter(models.LeaveRequest.user_id == user_id)
+        .all()
+    )
+
+    earned = 0.0
+    spent = 0.0
+    pending_spent = 0.0
+    month_earned = 0.0
+
+    for r in reqs:
+        if exclude_request_id is not None and r.id == exclude_request_id:
+            continue
+        kind = resolve_request_kind(r.leave_type, getattr(r, "request_kind", None))
+        if kind == "MAKEUP_DUTY" and r.status == "APPROVED":
+            c_hrs = float(getattr(r, "credited_hours", 0.0) or 0.0)
+            earned += c_hrs
+            if r.start_date and r.start_date.year == yr and r.start_date.month == mo:
+                month_earned += c_hrs
+        elif kind == "USE_BANKED_HOURS":
+            u_hrs = float(r.hours or ((r.days_count or 1) * 8.0))
+            if r.status == "APPROVED":
+                spent += u_hrs
+            elif r.status == "PENDING_DEPT_HEAD":
+                pending_spent += u_hrs
+
+    net_approved = max(0.0, earned - spent)
+    available = max(0.0, net_approved - pending_spent)
+
+    return {
+        "earned_hours": round(earned, 2),
+        "spent_hours": round(spent, 2),
+        "pending_deduction_hours": round(pending_spent, 2),
+        "available_hours": round(available, 2),
+        "approved_available_hours": round(net_approved, 2),
+        "month_earned_hours": round(month_earned, 2),
+        "monthly_cap": MONTHLY_ACCRUAL_CAP,
+        "balance_cap": TOTAL_BALANCE_CAP,
+        "monthly_remaining": round(max(0.0, MONTHLY_ACCRUAL_CAP - month_earned), 2),
+        "balance_cap_remaining": round(max(0.0, TOTAL_BALANCE_CAP - net_approved), 2),
+        "month": mo,
+        "year": yr,
+    }
+
+
+def credit_makeup_duty_on_timeout(
+    att_log: models.AttendanceLog,
+    timeout_pht: datetime.datetime,
+    shift: dict,
+    db: Session,
+) -> Tuple[float, Optional[float]]:
+    """
+    Credits actual rendered Make-Up Duty hours upon Time-Out:
+    - Non-working days (Weekends / Holidays): deducts 1h lunch break if span > 5h,
+      caps base hours at approved request hours, applies 1.5x multiplier.
+    - Regular weekdays: counts elapsed hours after shift end, caps at approved hours (max 5h), applies 1.0x.
+    - Strictly enforces 40h monthly accrual cap and 120h balance cap.
+    Returns (credited_hours, multiplier).
+    """
+    if not att_log or not att_log.time_in:
+        return (0.0, None)
+
+    today_date = att_log.log_date
+    approved_reqs = (
+        db.query(models.LeaveRequest)
+        .filter(
+            models.LeaveRequest.user_id == att_log.user_id,
+            models.LeaveRequest.status == "APPROVED",
+            models.LeaveRequest.start_date <= today_date,
+            models.LeaveRequest.end_date >= today_date,
+        )
+        .order_by(desc(models.LeaveRequest.id))
+        .all()
+    )
+    makeup_req = next(
+        (r for r in approved_reqs if resolve_request_kind(r.leave_type, getattr(r, "request_kind", None)) == "MAKEUP_DUTY"),
+        None,
+    )
+    if not makeup_req:
+        return (0.0, None)
+
+    is_non_work, _ = is_non_working_day(today_date, db)
+    if is_non_work:
+        raw_hours = max(0.0, (timeout_pht - att_log.time_in).total_seconds() / 3600.0)
+        worked_hours = raw_hours - 1.0 if raw_hours > 5.0 else raw_hours
+        approved_cap = float(makeup_req.hours or MAX_NONWORKING_MAKEUP_HOURS)
+        base_hours = max(0.0, round(min(worked_hours, approved_cap), 2))
+        rate = 1.5
+        att_log.overtime_hours = base_hours
+    else:
+        end_dt = timeout_pht.replace(
+            hour=shift["end_hour"],
+            minute=shift["end_minute"],
+            second=0,
+            microsecond=0,
+        )
+        effective_start = max(att_log.time_in, end_dt)
+        after_hours = max(0.0, (timeout_pht - effective_start).total_seconds() / 3600.0)
+        approved_cap = min(float(makeup_req.hours or MAX_WEEKDAY_MAKEUP_HOURS), MAX_WEEKDAY_MAKEUP_HOURS)
+        base_hours = max(0.0, round(min(after_hours, approved_cap), 2))
+        rate = 1.0
+        att_log.overtime_hours = base_hours
+
+    raw_credit = round(base_hours * rate, 2)
+    bal = compute_makeup_balance(
+        att_log.user_id,
+        db,
+        target_month=today_date.month,
+        target_year=today_date.year,
+        exclude_request_id=makeup_req.id,
+    )
+    capped_credit = round(max(0.0, min(raw_credit, bal["monthly_remaining"], bal["balance_cap_remaining"])), 2)
+
+    makeup_req.multiplier = rate
+    makeup_req.credited_hours = capped_credit
+    makeup_req.credited_at = datetime.datetime.utcnow()
+    return (capped_credit, rate)
 
 
 def verify_campus_perimeter(lat: float, lon: float, db: Session, accuracy: Optional[float] = None) -> tuple[bool, str, float]:
@@ -275,32 +482,35 @@ def attendance_time_in(
     )
     is_holiday_duty = bool(today_holiday and today_holiday.is_work_suspended)
 
-    # 1.1 Overtime / Holiday Duty Gate Check
+    # 1.1 Make-Up Duty / Holiday Duty Gate Check
     # Weekends, after 5:00 PM, or Institutional Holidays
     approved_ot = None
     if is_weekend or is_after_hours:
-        approved_ot = (
+        today_approved = (
             db.query(models.LeaveRequest)
             .filter(
                 models.LeaveRequest.user_id == current_user.id,
                 models.LeaveRequest.status == "APPROVED",
                 models.LeaveRequest.start_date <= today_date,
                 models.LeaveRequest.end_date >= today_date,
-                models.LeaveRequest.leave_type.ilike("%Overtime%"),
             )
-            .first()
+            .all()
+        )
+        approved_ot = next(
+            (r for r in today_approved if resolve_request_kind(r.leave_type, getattr(r, "request_kind", None)) == "MAKEUP_DUTY"),
+            None,
         )
         if not approved_ot and not is_holiday_duty:
             if is_weekend:
                 day_name = pht_now.strftime("%A")
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Weekend attendance on {day_name} requires an approved Overtime Request. Please file an Overtime (OT) / Extended Shift Authorization under Time & Shift Requests before reporting for weekend duty.",
+                    detail=f"Weekend attendance on {day_name} requires an approved Make-Up Duty request. Please submit a Make-Up Duty authorization under Time & Shift Requests before reporting for non-working day duty.",
                 )
             else:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Regular check-in closed at 5:00 PM. An approved Overtime Request under Time & Shift Requests is required to clock in after hours.",
+                    detail="Regular check-in closed at 5:00 PM. An approved Make-Up Duty request under Time & Shift Requests is required to clock in after hours.",
                 )
 
     # 1.2 Morning Gate Opening Check (Regular weekday shifts, bypassed on holidays/weekends)
@@ -406,7 +616,7 @@ def attendance_time_in(
 
     audit_details = f"Time-In recorded at {pht_now.strftime('%I:%M %p')}. Status: {punch_status} ({site_name})"
     if is_ot and approved_ot:
-        audit_details += f" [Approved Overtime Authorization #{approved_ot.id}]"
+        audit_details += f" [Approved Make-Up Duty #{approved_ot.id}]"
     elif is_early:
         audit_details += f" [Approach B: Early arrival normalized to {credited_time_in_str}]"
 
@@ -479,7 +689,7 @@ def attendance_time_out(
     existing.out_latitude = payload.latitude
     existing.out_longitude = payload.longitude
 
-    # Compute undertime or overtime
+    # Compute undertime or overtime, and credit approved Make-Up Duty strictly after Time-Out
     if existing.is_overtime:
         total_seconds = (pht_now - existing.time_in).total_seconds()
         existing.overtime_hours = max(0.0, round(total_seconds / 3600.0, 2))
@@ -492,20 +702,33 @@ def attendance_time_out(
         else:
             existing.undertime_minutes = 0
 
+    credited_makeup_hours, makeup_rate = credit_makeup_duty_on_timeout(existing, pht_now, shift, db)
+
     db.commit()
     db.refresh(existing)
 
+    makeup_balance = compute_makeup_balance(current_user.id, db)
+
+    credit_note = (
+        f", Credited Make-Up Hours: {credited_makeup_hours}h ({makeup_rate}x)"
+        if credited_makeup_hours > 0
+        else ""
+    )
     log_audit(
         db=db,
         action="ATTENDANCE_TIME_OUT",
         target_scope=f"{current_user.full_name} ({shift['shift_type']})",
-        operation_details=f"Time-Out recorded at {pht_now.strftime('%I:%M %p')}. Undertime: {existing.undertime_minutes}m, OT: {existing.overtime_hours}h ({site_name})",
+        operation_details=f"Time-Out recorded at {pht_now.strftime('%I:%M %p')}. Undertime: {existing.undertime_minutes}m, Extra Hrs: {existing.overtime_hours}h{credit_note} ({site_name})",
         user=current_user,
     )
 
+    msg = f"Time-Out recorded successfully at {pht_now.strftime('%I:%M %p')}."
+    if credited_makeup_hours > 0:
+        msg += f" {credited_makeup_hours} Make-Up Duty hour(s) ({makeup_rate}x) credited to your balance."
+
     return {
         "status": "success",
-        "message": f"Time-Out recorded successfully at {pht_now.strftime('%I:%M %p')}.",
+        "message": msg,
         "record": {
             "id": existing.id,
             "log_date": str(existing.log_date),
@@ -515,8 +738,11 @@ def attendance_time_out(
             "minutes_late": existing.minutes_late,
             "undertime_minutes": existing.undertime_minutes,
             "overtime_hours": existing.overtime_hours,
+            "credited_makeup_hours": credited_makeup_hours,
+            "makeup_rate": makeup_rate,
             "geofence_site": existing.geofence_site_name,
         },
+        "makeup_balance": makeup_balance,
     }
 
 
@@ -555,7 +781,7 @@ def get_today_status(
         if d.tasks:
             all_today_tasks.extend(d.tasks)
 
-    active_leave = (
+    today_reqs = (
         db.query(models.LeaveRequest)
         .filter(
             models.LeaveRequest.user_id == current_user.id,
@@ -563,7 +789,15 @@ def get_today_status(
             models.LeaveRequest.start_date <= today_date,
             models.LeaveRequest.end_date >= today_date,
         )
-        .first()
+        .all()
+    )
+    active_leave = next(
+        (r for r in today_reqs if resolve_request_kind(r.leave_type, getattr(r, "request_kind", None)) in ("USE_BANKED_HOURS", "OFFICIAL_BUSINESS", "LEGACY_LEAVE")),
+        None,
+    )
+    approved_makeup = next(
+        (r for r in today_reqs if resolve_request_kind(r.leave_type, getattr(r, "request_kind", None)) == "MAKEUP_DUTY"),
+        None,
     )
 
     today_holiday = (
@@ -577,10 +811,16 @@ def get_today_status(
     )
 
     if active_leave:
-        today_display_status = active_leave.leave_type
+        if resolve_request_kind(active_leave.leave_type, getattr(active_leave, "request_kind", None)) == "USE_BANKED_HOURS":
+            hrs = float(active_leave.hours or 8.0)
+            today_display_status = "Banked Hours Offset (Half-Day · 4h)" if hrs <= 4.0 else "Banked Hours Offset (Full Day)"
+        else:
+            today_display_status = active_leave.leave_type
     elif log and log.time_in:
         if today_holiday and today_holiday.is_work_suspended:
             today_display_status = f"Holiday Duty: {today_holiday.name}"
+        elif approved_makeup and log.is_overtime:
+            today_display_status = "Make-Up Duty"
         else:
             today_display_status = log.status
     elif today_holiday and today_holiday.is_work_suspended:
@@ -589,6 +829,7 @@ def get_today_status(
         today_display_status = "PENDING_PUNCH"
 
     contract_gate = resolve_cos_contract_gate(current_user, today_date)
+    makeup_balance = compute_makeup_balance(current_user.id, db)
 
     return {
         "date": today_date.strftime("%B %d, %Y"),
@@ -624,6 +865,11 @@ def get_today_status(
         "dar_tasks_count": len(all_today_tasks),
         "on_approved_leave": bool(active_leave),
         "leave_type": active_leave.leave_type if active_leave else None,
+        "has_approved_makeup_duty": bool(approved_makeup),
+        "approved_makeup_hours": approved_makeup.hours if approved_makeup else None,
+        "makeup_credited_hours": float(approved_makeup.credited_hours or 0.0) if approved_makeup else 0.0,
+        "makeup_rate": approved_makeup.multiplier if approved_makeup else None,
+        "makeup_balance": makeup_balance,
     }
 
 
@@ -693,7 +939,7 @@ def get_department_attendance_roster(
             )
             .first()
         )
-        leave = (
+        sub_reqs = (
             db.query(models.LeaveRequest)
             .filter(
                 models.LeaveRequest.user_id == sub.id,
@@ -701,7 +947,15 @@ def get_department_attendance_roster(
                 models.LeaveRequest.start_date <= target_date,
                 models.LeaveRequest.end_date >= target_date,
             )
-            .first()
+            .all()
+        )
+        leave = next(
+            (r for r in sub_reqs if resolve_request_kind(r.leave_type, getattr(r, "request_kind", None)) in ("USE_BANKED_HOURS", "OFFICIAL_BUSINESS", "LEGACY_LEAVE")),
+            None,
+        )
+        makeup_req = next(
+            (r for r in sub_reqs if resolve_request_kind(r.leave_type, getattr(r, "request_kind", None)) == "MAKEUP_DUTY"),
+            None,
         )
         dars_sub = (
             db.query(models.DailyAccomplishmentReport)
@@ -721,7 +975,7 @@ def get_department_attendance_roster(
         sub_contract_end = sub.contract_end_date
         is_outside_contract = False
         outside_label = "N/A"
-        if not att and not leave:
+        if not att and not leave and not makeup_req:
             if sub_created and target_date < sub_created:
                 is_outside_contract = True
             if sub_contract is None or sub_contract_end is None:
@@ -734,12 +988,17 @@ def get_department_attendance_roster(
                 outside_label = "Contract Expired"
 
         if leave:
-            sub_status = f"On Leave ({leave.leave_type})"
+            leave_kind = resolve_request_kind(leave.leave_type, getattr(leave, "request_kind", None))
+            if leave_kind == "USE_BANKED_HOURS":
+                hrs = float(leave.hours or 8.0)
+                sub_status = f"Banked Hours Offset ({hrs:g}h)"
+            else:
+                sub_status = f"Excused ({leave.leave_type})"
             badge_type = "leave"
             total_on_leave += 1
         elif att and att.time_in:
             if is_work_suspended_holiday:
-                sub_status = f"Holiday Duty ({target_holiday.name})"
+                sub_status = f"Holiday Make-Up Duty ({target_holiday.name})" if makeup_req else f"Holiday Duty ({target_holiday.name})"
                 badge_type = "holiday_duty"
                 total_present += 1
             elif att.status == "UNDERTIME" or att.undertime_minutes > 0:
@@ -752,13 +1011,17 @@ def get_department_attendance_roster(
                 total_late += 1
                 total_present += 1
             elif att.status == "OVERTIME" or att.is_overtime:
-                sub_status = f"Overtime ({att.overtime_hours} hrs)"
+                sub_status = f"Make-Up Duty ({att.overtime_hours} hrs)" if makeup_req else f"Extended Duty ({att.overtime_hours} hrs)"
                 badge_type = "overtime"
                 total_present += 1
             else:
                 sub_status = "On-Time (Present)"
                 badge_type = "on_time"
                 total_present += 1
+        elif makeup_req:
+            sub_status = "Scheduled Make-Up Duty (Pending Punch)"
+            badge_type = "pending"
+            total_pending += 1
         elif is_work_suspended_holiday:
             sub_status = f"Official Holiday ({target_holiday.name})"
             badge_type = "holiday"
@@ -878,8 +1141,8 @@ def get_campus_attendance_overview(
         dept_present = len([a for a in att_logs if a.time_in])
         dept_late = len([a for a in att_logs if a.status == "LATE"])
 
-        # Leaves
-        leaves = (
+        # Excused / Offset / Official Business (exclude MAKEUP_DUTY which requires active reporting)
+        dept_approved_reqs = (
             db.query(models.LeaveRequest)
             .filter(
                 models.LeaveRequest.user_id.in_(dept_user_ids),
@@ -887,8 +1150,13 @@ def get_campus_attendance_overview(
                 models.LeaveRequest.start_date <= target_date,
                 models.LeaveRequest.end_date >= target_date,
             )
-            .count()
+            .all()
         )
+        leaves = len({
+            r.user_id
+            for r in dept_approved_reqs
+            if resolve_request_kind(r.leave_type, getattr(r, "request_kind", None)) in ("USE_BANKED_HOURS", "OFFICIAL_BUSINESS", "LEGACY_LEAVE")
+        })
 
         campus_present += dept_present
         campus_late += dept_late
@@ -1057,11 +1325,19 @@ def get_payroll_dtr_packet(
             if d.tasks:
                 all_day_tasks.extend(d.tasks)
         has_dar = len(day_dars) > 0
-        leave = next((l for l in leaves if l.start_date <= curr_date <= l.end_date), None)
+        day_reqs = [l for l in leaves if l.start_date <= curr_date <= l.end_date]
+        leave = next(
+            (r for r in day_reqs if resolve_request_kind(r.leave_type, getattr(r, "request_kind", None)) in ("USE_BANKED_HOURS", "OFFICIAL_BUSINESS", "LEGACY_LEAVE")),
+            None,
+        )
+        makeup_req = next(
+            (r for r in day_reqs if resolve_request_kind(r.leave_type, getattr(r, "request_kind", None)) == "MAKEUP_DUTY"),
+            None,
+        )
 
         # Date is outside contract coverage if prior to account creation/contract start, after contract end, or while contract is pending HR assignment
         is_outside_contract = False
-        if not att and not leave:
+        if not att and not leave and not makeup_req:
             if account_created_date and curr_date < account_created_date:
                 is_outside_contract = True
             if target_user.role == "COS Employee":
@@ -1087,17 +1363,27 @@ def get_payroll_dtr_packet(
 
         discrepancy = None
         if leave:
-            day_status = f"Approved {leave.leave_type}"
+            l_kind = resolve_request_kind(leave.leave_type, getattr(leave, "request_kind", None))
+            if l_kind == "USE_BANKED_HOURS":
+                hrs = float(leave.hours or 8.0)
+                day_status = f"Banked Hours Offset ({hrs:g}h)"
+            else:
+                day_status = f"Approved {leave.leave_type}"
             approved_leave_days += 1
             badge_type = "leave"
         elif att and att.time_in:
             days_present += 1
             if is_holiday_suspended:
-                day_status = f"Holiday Duty: {day_holiday.name}"
+                day_status = f"Holiday Make-Up Duty: {day_holiday.name}" if makeup_req else f"Holiday Duty: {day_holiday.name}"
                 total_overtime_hours += (att.overtime_hours or 0.0)
                 badge_type = "holiday_duty"
-            elif att.is_overtime or is_weekend:
-                day_status = "Authorized Overtime"
+            elif att.is_overtime or is_weekend or makeup_req:
+                credited_note = (
+                    f" (+{makeup_req.credited_hours:g}h banked)"
+                    if makeup_req and getattr(makeup_req, "credited_hours", 0)
+                    else ""
+                )
+                day_status = f"Make-Up Duty{credited_note}" if makeup_req else "Authorized Extended Duty"
                 total_overtime_hours += (att.overtime_hours or 0.0)
                 badge_type = "overtime"
             elif att.status == "UNDERTIME" or att.undertime_minutes > 0:
@@ -1292,8 +1578,23 @@ def get_employee_attendance_stats(
 
 
 # ---------------------------------------------------------------------------
-# Leave Management Endpoints (Apply, Review, List)
+# COS Time, Make-Up Duty, Banked Hours & Official Business Endpoints
 # ---------------------------------------------------------------------------
+@router.get("/makeup-balance")
+def get_my_makeup_balance(
+    employee_id: Optional[int] = None,
+    month: Optional[int] = None,
+    year: Optional[int] = None,
+    db: Session = Depends(get_db),
+    current_user: models.UserAccount = Depends(get_current_user),
+):
+    """Returns live Make-Up Duty banked hours ledger and CSC-DBM JC No. 2 caps (40h/mo, 120h cap)."""
+    target_id = employee_id or current_user.id
+    if target_id != current_user.id and current_user.role not in ["Department Head", "HR Personnel"]:
+        raise HTTPException(status_code=403, detail="Access denied.")
+    return compute_makeup_balance(target_id, db, target_month=month, target_year=year)
+
+
 @router.post("/leaves/apply")
 def apply_for_leave(
     payload: LeaveApplyRequest,
@@ -1301,31 +1602,40 @@ def apply_for_leave(
     current_user: models.UserAccount = Depends(get_current_user),
 ):
     """
-    Submits a formal leave request from a COS employee.
-    Notifies the supervisor/Department Head for institutional review.
+    Submits a COS Time & Shift Request (Make-Up Duty, Use Banked Hours, or Official Business (OB)).
+    Enforces CSC-DBM JC No. 2, s. 2004 rates (1.0x/1.5x) & caps (40h/mo, 120h max, 4h/8h blocks)
+    and COA Resolution No. 2021-044 local OB rules.
     """
     if current_user.role != "COS Employee":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Leave, Overtime, and Official Business requests are designated exclusively for Contract of Service (COS) personnel.",
+            detail="Make-Up Duty, Banked Hours, and Official Business requests are designated exclusively for Contract of Service (COS) personnel.",
         )
 
-    is_overtime = "overtime" in payload.leave_type.lower()
-    is_ob = "official business" in payload.leave_type.lower() or "ob" in payload.leave_type.lower()
+    req_kind = VALID_COS_CATEGORIES.get(payload.leave_type)
+    if not req_kind:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid request category. COS personnel may only file Make-Up Duty, Use Banked Hours, or Official Business (OB).",
+        )
+
+    reason_text = (payload.reason or "").strip()
+    if not reason_text:
+        raise HTTPException(status_code=400, detail="Justification / deliverables reason is required.")
 
     try:
         start_d = datetime.date.fromisoformat(payload.start_date)
-        if payload.end_date:
-            end_d = datetime.date.fromisoformat(payload.end_date)
-        else:
-            end_d = start_d
+        end_d = datetime.date.fromisoformat(payload.end_date) if payload.end_date else start_d
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD.")
+
+    if req_kind == "MAKEUP_DUTY":
+        end_d = start_d
 
     if end_d < start_d:
         raise HTTPException(status_code=400, detail="End date cannot be earlier than start date.")
 
-    # Enforce active contract gate for requested leave/OT dates
+    # Enforce active contract gate for requested dates
     start_gate = resolve_cos_contract_gate(current_user, start_d)
     if not start_gate["is_active_contract"]:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=start_gate["reason"])
@@ -1333,26 +1643,97 @@ def apply_for_leave(
     if not end_gate["is_active_contract"]:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=end_gate["reason"])
 
+    pht_today = get_pht_now().date()
     days_cnt = (end_d - start_d).days + 1
+    req_hours: Optional[float] = None
+    req_multiplier: Optional[float] = None
 
-    ot_hours = payload.hours if is_overtime else None
-    if is_overtime and payload.hours:
-        is_weekend_ot = (start_d.weekday() in (5, 6))
-        if not is_weekend_ot and payload.hours > 5.0:
+    if req_kind == "MAKEUP_DUTY":
+        is_non_work, holiday_label = is_non_working_day(start_d, db)
+        req_multiplier = 1.5 if is_non_work else 1.0
+        if not payload.hours or payload.hours <= 0:
+            raise HTTPException(status_code=400, detail="Please specify the requested Make-Up Duty hours.")
+        if is_non_work:
+            if payload.hours > MAX_NONWORKING_MAKEUP_HOURS:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Non-working day Make-Up Duty cannot exceed {MAX_NONWORKING_MAKEUP_HOURS:g} base hours per day.",
+                )
+        elif payload.hours > MAX_WEEKDAY_MAKEUP_HOURS:
             raise HTTPException(
                 status_code=400,
-                detail="Weekday evening overtime cannot exceed 5.0 hours (5:00 PM to 10:00 PM campus night closing).",
+                detail="Weekday extended Make-Up Duty cannot exceed 5.0 hours (5:00 PM to 10:00 PM campus closing).",
+            )
+        req_hours = round(float(payload.hours), 2)
+
+        bal = compute_makeup_balance(current_user.id, db, target_month=start_d.month, target_year=start_d.year)
+        if bal["monthly_remaining"] <= 0:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Monthly Make-Up Duty cap of {MONTHLY_ACCRUAL_CAP:g} hours for {start_d.strftime('%B %Y')} has already been reached.",
+            )
+        if bal["balance_cap_remaining"] <= 0:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Maximum banked balance cap of {TOTAL_BALANCE_CAP:g} hours reached. Please use existing banked hours first.",
+            )
+
+    elif req_kind == "USE_BANKED_HOURS":
+        # Choice B: Today, upcoming dates, OR missed workdays within the current calendar month
+        if start_d < pht_today and (start_d.year != pht_today.year or start_d.month != pht_today.month):
+            raise HTTPException(
+                status_code=400,
+                detail="Banked hours can only be applied to today, upcoming dates, or missed workdays within the current month.",
+            )
+
+        workdays = get_working_days_in_range(start_d, end_d, db)
+        if not workdays:
+            raise HTTPException(
+                status_code=400,
+                detail="Selected date(s) fall entirely on weekends or holidays. Banked hours only apply to regular workdays.",
+            )
+        if len(workdays) > 5:
+            raise HTTPException(
+                status_code=400,
+                detail="Banked hours can be availed for a maximum of 5 consecutive working days per request (CSC-DBM JC No. 2, s. 2004).",
+            )
+
+        days_cnt = len(workdays)
+        if payload.hours is None:
+            req_hours = float(days_cnt * 8.0)
+        else:
+            req_hours = round(float(payload.hours), 2)
+            if days_cnt == 1:
+                if req_hours not in (4.0, 8.0):
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Single-day banked hours requests must be in blocks of 4.0 hours (half-day) or 8.0 hours (full-day).",
+                    )
+            elif abs(req_hours - (days_cnt * 8.0)) > 0.01:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Multi-day banked hours requests must use full 8.0-hour blocks per working day ({days_cnt * 8} hours for {days_cnt} workdays).",
+                )
+
+        bal = compute_makeup_balance(current_user.id, db)
+        if bal["available_hours"] < req_hours:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Insufficient banked hours. Available balance (after pending requests): {bal['available_hours']:g}h; requested: {req_hours:g}h.",
             )
 
     leave_entry = models.LeaveRequest(
         user_id=current_user.id,
         department_id=current_user.department_id,
         leave_type=payload.leave_type,
+        request_kind=req_kind,
         start_date=start_d,
         end_date=end_d,
         days_count=days_cnt,
-        hours=ot_hours,
-        reason=payload.reason.strip(),
+        hours=req_hours,
+        multiplier=req_multiplier,
+        credited_hours=0.0,
+        reason=reason_text,
         attachment_url=payload.attachment_url,
         status="PENDING_DEPT_HEAD",
     )
@@ -1396,14 +1777,20 @@ def apply_for_leave(
         else:
             all_dept_heads = dept_heads
 
-        req_label = "Overtime Request" if is_overtime else ("Official Business (OB) Slip" if is_ob else "Leave Request")
-        hours_info = f" ({payload.hours} hr(s))" if is_overtime and payload.hours else f" ({days_cnt} day(s))"
+        req_label = (
+            "Make-Up Duty Request"
+            if req_kind == "MAKEUP_DUTY"
+            else "Banked Hours Offset"
+            if req_kind == "USE_BANKED_HOURS"
+            else "Official Business (OB) Slip"
+        )
+        scope_info = f" ({req_hours:g} hr(s))" if req_hours else f" ({days_cnt} day(s))"
         for dh in all_dept_heads:
             notif = models.Notification(
                 user_id=dh.id,
                 target_role=None,
                 title=f"{req_label}: {current_user.full_name}",
-                message=f"{current_user.full_name} submitted a {payload.leave_type} request for {start_d}{hours_info}. Reason: {payload.reason.strip()[:80]}",
+                message=f"{current_user.full_name} submitted a {payload.leave_type} request for {start_d}{scope_info}. Details: {reason_text[:80]}",
                 category="leave_request",
                 is_read=False,
                 action_view="department_leaves",
@@ -1412,18 +1799,18 @@ def apply_for_leave(
             db.add(notif)
         db.commit()
 
-    action_label = "OVERTIME_REQUEST_FILED" if is_overtime else ("OFFICIAL_BUSINESS_FILED" if is_ob else "LEAVE_APPLICATION_FILED")
+    action_label = f"{req_kind}_FILED"
     log_audit(
         db=db,
         action=action_label,
-        target_scope=f"{payload.leave_type} ({days_cnt} day(s))",
-        operation_details=f"{current_user.full_name} applied for {payload.leave_type} for {start_d} to {end_d}.",
+        target_scope=f"{payload.leave_type} ({req_hours:g}h)" if req_hours else f"{payload.leave_type} ({days_cnt} day(s))",
+        operation_details=f"{current_user.full_name} submitted {payload.leave_type} for {start_d} to {end_d}.",
         user=current_user,
     )
 
     return {
         "status": "success",
-        "message": f"{payload.leave_type} request filed successfully ({days_cnt} day(s)). Awaiting supervisor review.",
+        "message": f"{payload.leave_type} request submitted successfully. Awaiting Department Head review.",
         "leave_id": leave_entry.id,
     }
 
@@ -1470,13 +1857,18 @@ def get_my_leave_requests(
     res = []
     for l in leaves:
         clean_reason, ot_hours = _parse_reason_and_hours(l.reason, getattr(l, "hours", None))
+        kind = resolve_request_kind(l.leave_type, getattr(l, "request_kind", None))
         res.append({
             "id": l.id,
             "leave_type": l.leave_type,
+            "request_kind": kind,
             "start_date": str(l.start_date),
             "end_date": str(l.end_date),
             "days_count": l.days_count,
             "hours": ot_hours,
+            "multiplier": getattr(l, "multiplier", None),
+            "credited_hours": float(getattr(l, "credited_hours", 0.0) or 0.0),
+            "credited_at": _format_pht(getattr(l, "credited_at", None), "%b %d, %Y %I:%M %p"),
             "reason": clean_reason,
             "status": l.status,
             "review_notes": l.review_notes,
@@ -1492,7 +1884,7 @@ def get_department_leave_queue(
     db: Session = Depends(get_db),
     current_user: models.UserAccount = Depends(get_current_user),
 ):
-    """Returns pending and reviewed leave requests for Department Heads across overseen departments."""
+    """Returns pending and reviewed requests for Department Heads across overseen departments."""
     if current_user.role not in ["Department Head", "HR Personnel"]:
         raise HTTPException(status_code=403, detail="Access denied.")
 
@@ -1510,9 +1902,13 @@ def get_department_leave_queue(
 
     leaves = query.order_by(desc(models.LeaveRequest.created_at)).all()
 
+    bal_cache = {}
     res = []
     for l in leaves:
         clean_reason, ot_hours = _parse_reason_and_hours(l.reason, getattr(l, "hours", None))
+        kind = resolve_request_kind(l.leave_type, getattr(l, "request_kind", None))
+        if l.user_id not in bal_cache:
+            bal_cache[l.user_id] = compute_makeup_balance(l.user_id, db)
         res.append({
             "id": l.id,
             "employee_id": l.user_id,
@@ -1520,10 +1916,15 @@ def get_department_leave_queue(
             "employee_id_number": l.user.employee_id_number if l.user else "—",
             "department": l.department.name if l.department else "Unassigned",
             "leave_type": l.leave_type,
+            "request_kind": kind,
             "start_date": str(l.start_date),
             "end_date": str(l.end_date),
             "days_count": l.days_count,
             "hours": ot_hours,
+            "multiplier": getattr(l, "multiplier", None),
+            "credited_hours": float(getattr(l, "credited_hours", 0.0) or 0.0),
+            "credited_at": _format_pht(getattr(l, "credited_at", None), "%b %d, %Y %I:%M %p"),
+            "employee_available_balance": bal_cache[l.user_id]["approved_available_hours"],
             "reason": clean_reason,
             "status": l.status,
             "review_notes": l.review_notes,
@@ -1561,7 +1962,18 @@ def review_leave_request(
     if payload.action not in ["APPROVE", "REJECT"]:
         raise HTTPException(status_code=400, detail="Action must be APPROVE or REJECT.")
 
+    req_kind = resolve_request_kind(leave.leave_type, getattr(leave, "request_kind", None))
     new_status = "APPROVED" if payload.action == "APPROVE" else "REJECTED"
+
+    if new_status == "APPROVED" and req_kind == "USE_BANKED_HOURS":
+        needed_hours = float(leave.hours or ((leave.days_count or 1) * 8.0))
+        bal = compute_makeup_balance(leave.user_id, db, exclude_request_id=leave.id)
+        if bal["approved_available_hours"] < needed_hours:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Cannot approve: employee only has {bal['approved_available_hours']:g} banked Make-Up Duty hour(s) available (requires {needed_hours:g}h).",
+            )
+
     leave.status = new_status
     leave.reviewed_by_id = current_user.id
     leave.review_notes = payload.review_notes
@@ -1569,14 +1981,22 @@ def review_leave_request(
     db.commit()
 
     # Notify employee
-    is_overtime = "overtime" in (leave.leave_type or "").lower()
-    req_label = "Overtime Request" if is_overtime else "Leave Request"
+    req_label = (
+        "Make-Up Duty Request"
+        if req_kind == "MAKEUP_DUTY"
+        else "Banked Hours Offset"
+        if req_kind == "USE_BANKED_HOURS"
+        else "Official Business (OB) Slip"
+        if req_kind == "OFFICIAL_BUSINESS"
+        else "Time & Shift Request"
+    )
     status_label = "Approved" if new_status == "APPROVED" else "Disapproved"
+    date_span = f"{leave.start_date}" if leave.start_date == leave.end_date else f"{leave.start_date} to {leave.end_date}"
     notif = models.Notification(
         user_id=leave.user_id,
         target_role=None,
         title=f"{req_label} {status_label}",
-        message=f"Your {leave.leave_type} request ({leave.start_date} to {leave.end_date}) was {status_label.lower()} by {current_user.full_name}. Notes: {payload.review_notes or 'None'}",
+        message=f"Your {leave.leave_type} request ({date_span}) was {status_label.lower()} by {current_user.full_name}. Notes: {payload.review_notes or 'None'}",
         category="leave_status",
         is_read=False,
         action_view="leave_filing",
@@ -1587,7 +2007,7 @@ def review_leave_request(
 
     log_audit(
         db=db,
-        action=f"LEAVE_REQUEST_{new_status}",
+        action=f"{req_kind}_{new_status}",
         target_scope=f"{leave.user.full_name if leave.user else 'Employee'} ({leave.leave_type})",
         operation_details=f"Decision: {new_status} by {current_user.full_name}. Notes: {payload.review_notes}",
         user=current_user,
@@ -1595,7 +2015,7 @@ def review_leave_request(
 
     return {
         "status": "success",
-        "message": f"Leave request #{leave_id} has been {new_status.lower()}.",
+        "message": f"{req_label} #{leave_id} has been {status_label.lower()}.",
         "new_status": new_status,
     }
 

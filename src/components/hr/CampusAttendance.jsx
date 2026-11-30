@@ -28,6 +28,8 @@ import {
   formatRequestStatus,
   partitionRequestsByTimeline,
   REQUEST_BUCKET_META,
+  getRequestBadgeStyle,
+  formatRequestScope,
 } from '../../utils/requestHelpers';
 
 export default function CampusAttendance({ currentUser, onBack = null, initialTab = 'overview' }) {
@@ -1145,9 +1147,7 @@ export default function CampusAttendance({ currentUser, onBack = null, initialTa
                   </tr>
                 ) : (
                   (partitionedRequests.grouped[requestTimelineFilter] || []).map((l) => {
-                    const isOt = l.leave_type?.toLowerCase().includes('overtime');
-                    const isOb = l.leave_type?.toLowerCase().includes('official business') || l.leave_type?.toLowerCase().includes('ob');
-                    const otHours = l.hours || l.reason?.match(/\[(?:Weekend OT · )?([0-9.]+)\s*hr\(s\)/)?.[1];
+                    const badge = getRequestBadgeStyle(l);
                     const cleanReason = l.reason?.replace(/^\[[^\]]+\]\s*/, '') || l.reason;
                     const statusMeta = formatRequestStatus(l.status);
                     return (
@@ -1165,20 +1165,18 @@ export default function CampusAttendance({ currentUser, onBack = null, initialTa
                               borderRadius: '6px',
                               fontSize: '12px',
                               fontWeight: 600,
-                              background: isOt ? '#f5f3ff' : isOb ? '#eff6ff' : '#f8fafc',
-                              color: isOt ? '#6d28d9' : isOb ? '#1d4ed8' : '#334155',
-                              border: `1px solid ${isOt ? '#ddd6fe' : isOb ? '#bfdbfe' : '#e2e8f0'}`,
+                              background: badge.bg,
+                              color: badge.color,
+                              border: `1px solid ${badge.border}`,
                             }}
                           >
                             {l.leave_type}
                           </span>
                         </td>
                         <td style={{ fontSize: '12.5px' }}>
-                          {isOt
-                            ? `${l.start_date} (${otHours ? `${otHours}h` : 'OT'})`
-                            : l.start_date === l.end_date
-                            ? `${l.start_date} (${l.days_count}d)`
-                            : `${l.start_date} to ${l.end_date} (${l.days_count}d)`}
+                          {l.start_date === l.end_date
+                            ? `${l.start_date} (${formatRequestScope(l, { compact: true })})`
+                            : `${l.start_date} to ${l.end_date} (${formatRequestScope(l, { compact: true })})`}
                         </td>
                         <td style={{ fontSize: '12px', maxWidth: '220px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           {cleanReason}

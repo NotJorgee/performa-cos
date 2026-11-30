@@ -101,9 +101,13 @@ async def startup_event():
     try:
         with engine.connect() as conn:
             conn.execute(text("ALTER TABLE leave_request ADD COLUMN IF NOT EXISTS hours FLOAT;"))
+            conn.execute(text("ALTER TABLE leave_request ADD COLUMN IF NOT EXISTS request_kind VARCHAR(50);"))
+            conn.execute(text("ALTER TABLE leave_request ADD COLUMN IF NOT EXISTS multiplier FLOAT;"))
+            conn.execute(text("ALTER TABLE leave_request ADD COLUMN IF NOT EXISTS credited_hours FLOAT DEFAULT 0.0;"))
+            conn.execute(text("ALTER TABLE leave_request ADD COLUMN IF NOT EXISTS credited_at TIMESTAMP;"))
             conn.commit()
     except Exception as e:
-        print(f"[startup] leave_request hours migration check: {e}")
+        print(f"[startup] leave_request columns migration check: {e}")
     try:
         ensure_buckets_exist()
     except Exception as e:

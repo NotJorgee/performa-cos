@@ -22,6 +22,10 @@ import {
   formatRequestStatus,
   partitionRequestsByTimeline,
   REQUEST_BUCKET_META,
+  getRequestBadgeStyle,
+  formatRequestScope,
+  resolveCosRequestKind,
+  getTodayPhtIso,
 } from '../../utils/requestHelpers';
 
 export default function EmployeeAttendance({ currentUser, onBack = null, onNavigate = null, initialTab = 'dtr' }) {
@@ -80,28 +84,75 @@ export default function EmployeeAttendance({ currentUser, onBack = null, onNavig
   const [dtrPacket, setDtrPacket] = useState(() => getCachedData(cacheKeyDtr));
   const [isLoadingDtr, setIsLoadingDtr] = useState(!dtrPacket);
 
-  // Leave & Shift Request State
-  const [leaveType, setLeaveType] = useState('Sick Leave');
+  // Time & Shift Request State (COS Policy: Make-Up Duty, Use Banked Hours, Official Business)
+  const [leaveType, setLeaveType] = useState('Make-Up Duty');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
-  const [overtimeHours, setOvertimeHours] = useState('2');
+  const [overtimeHours, setOvertimeHours] = useState('8');
+  const [offsetBlockHours, setOffsetBlockHours] = useState('8'); // '4' (Half-Day) | '8' (Full-Day) for single-day Use Banked Hours
+  const [selectedDateHoliday, setSelectedDateHoliday] = useState(null);
+  const [makeupBalance, setMakeupBalance] = useState(() => todayData?.makeup_balance || null);
   const [leaveReason, setLeaveReason] = useState('');
   const [leaveRequests, setLeaveRequests] = useState(() => getCachedData(cacheKeyLeaves) || []);
   const [isLoadingLeaves, setIsLoadingLeaves] = useState(!getCachedData(cacheKeyLeaves));
   const [requestTimelineFilter, setRequestTimelineFilter] = useState('pending');
   const [isSubmittingLeave, setIsSubmittingLeave] = useState(false);
 
-  // Computed weekend overtime flags
+  // Check if selected Make-Up Duty date is a weekend or Institutional Holiday (1.5x vs 1.0x)
   const selectedDateObj = startDate ? new Date(startDate + 'T00:00:00') : null;
   const isWeekendOt = selectedDateObj ? (selectedDateObj.getDay() === 0 || selectedDateObj.getDay() === 6) : false;
   const weekendDayLabel = selectedDateObj ? selectedDateObj.toLocaleDateString('en-US', { weekday: 'long' }) : '';
+  const isNonWorkingMakeup = isWeekendOt || Boolean(selectedDateHoliday?.is_work_suspended);
+  const makeupRate = isNonWorkingMakeup ? 1.5 : 1.0;
 
-  // Clamp weekday evening overtime to maximum 5.0 hours (5:00 PM to 10:00 PM campus night closing)
   useEffect(() => {
-    if (!isWeekendOt && parseInt(overtimeHours, 10) > 5) {
+    let active = true;
+    if (leaveType !== 'Make-Up Duty' || !startDate) {
+      setSelectedDateHoliday(null);
+      return;
+    }
+    api.attendance
+      .getHolidays({ date: startDate })
+      .then((res) => {
+        if (active) setSelectedDateHoliday(res?.is_holiday ? res.holiday : null);
+      })
+      .catch(() => {
+        if (active) setSelectedDateHoliday(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [leaveType, startDate]);
+
+  // Clamp weekday extended Make-Up Duty hours to 5.0h (5:00 PM to 10:00 PM campus closing)
+  useEffect(() => {
+    if (leaveType === 'Make-Up Duty' && startDate && !isNonWorkingMakeup && parseFloat(overtimeHours) > 5) {
       setOvertimeHours('5');
     }
-  }, [isWeekendOt, overtimeHours]);
+  }, [leaveType, startDate, isNonWorkingMakeup, overtimeHours]);
+
+  // Helper to count weekday workdays in [startDate..endDate] for Use Banked Hours preview
+  const computeOffsetWorkdaysCount = (sIso, eIso) => {
+    if (!sIso) return 0;
+    const eUse = eIso && eIso >= sIso ? eIso : sIso;
+    const s = new Date(sIso + 'T00:00:00');
+    const e = new Date(eUse + 'T00:00:00');
+    let count = 0;
+    const cur = new Date(s);
+    while (cur <= e && count < 15) {
+      const dow = cur.getDay();
+      if (dow !== 0 && dow !== 6) count += 1;
+      cur.setDate(cur.getDate() + 1);
+    }
+    return count;
+  };
+  const offsetWorkdaysCount = computeOffsetWorkdaysCount(startDate, endDate || startDate);
+  const requestedOffsetHours =
+    offsetWorkdaysCount <= 1
+      ? Number(offsetBlockHours || 8)
+      : offsetWorkdaysCount * 8;
+  const availableBankedHours = Number(makeupBalance?.available_hours ?? todayData?.makeup_balance?.available_hours ?? 0);
+  const currentMonthStartIso = `${getTodayPhtIso().slice(0, 7)}-01`;
 
   // Load Today's Status (Silent background revalidation when cached)
   const loadTodayStatus = async (silent = Boolean(todayData)) => {
@@ -251,13 +302,17 @@ export default function EmployeeAttendance({ currentUser, onBack = null, onNavig
     }
   };
 
-  // Load User's Past Leaves
+  // Load User's Submitted Requests & Make-Up Balance
   const loadMyLeaves = async (silent = Boolean(getCachedData(cacheKeyLeaves))) => {
     try {
       if (!silent) setIsLoadingLeaves(true);
-      const res = await api.leaves.getMyRequests();
+      const [res, bal] = await Promise.all([
+        api.leaves.getMyRequests(),
+        api.attendance.getMakeupBalance().catch(() => null),
+      ]);
       setLeaveRequests(res || []);
       setCachedData(cacheKeyLeaves, res || []);
+      if (bal) setMakeupBalance(bal);
     } catch (err) {
       console.warn('Leaves load warning:', err.message);
     } finally {
@@ -332,10 +387,30 @@ export default function EmployeeAttendance({ currentUser, onBack = null, onNavig
   // Handle Time & Shift Request Submission
   const handleSubmitLeave = async (e) => {
     e.preventDefault();
-    const isOt = leaveType === 'Overtime (OT)';
-    if (!startDate || (!isOt && !endDate) || !leaveReason.trim()) {
+    const isMakeup = leaveType === 'Make-Up Duty';
+    const isOffset = leaveType === 'Use Banked Hours';
+
+    if (!startDate || (!isMakeup && !endDate) || !leaveReason.trim()) {
       setToast({ type: 'error', message: 'Please complete all required fields.' });
       return;
+    }
+
+    if (isOffset) {
+      if (offsetWorkdaysCount === 0) {
+        setToast({ type: 'error', message: 'Selected date(s) fall entirely on weekends. Please select regular workday(s).' });
+        return;
+      }
+      if (offsetWorkdaysCount > 5) {
+        setToast({ type: 'error', message: 'Banked hours can only cover up to 5 consecutive working days per request.' });
+        return;
+      }
+      if (availableBankedHours < requestedOffsetHours) {
+        setToast({
+          type: 'error',
+          message: `Insufficient banked hours (${availableBankedHours}h available, ${requestedOffsetHours}h required).`,
+        });
+        return;
+      }
     }
 
     setIsSubmittingLeave(true);
@@ -343,21 +418,23 @@ export default function EmployeeAttendance({ currentUser, onBack = null, onNavig
       const payload = {
         leave_type: leaveType,
         start_date: startDate,
-        end_date: isOt ? startDate : endDate,
+        end_date: isMakeup ? startDate : (endDate || startDate),
         reason: leaveReason.trim(),
-        hours: isOt ? parseFloat(overtimeHours) || 2.0 : null,
+        hours: isMakeup ? (parseFloat(overtimeHours) || 4.0) : isOffset ? requestedOffsetHours : null,
       };
       const res = await api.leaves.apply(payload);
-      setToast({ type: 'success', message: res.message || (isOt ? 'Overtime authorization request submitted!' : 'Request submitted to Department Head!') });
+      setToast({ type: 'success', message: res.message || `${leaveType} request submitted to Department Head!` });
       setStartDate('');
       setEndDate('');
-      setOvertimeHours('2');
+      setOvertimeHours('8');
+      setOffsetBlockHours('8');
       setLeaveReason('');
       // Action-Triggered Invalidation: update state & cache immediately
       invalidateCache('emp_leaves_');
       invalidateCache('dept_leaves_');
-      await loadMyLeaves();
-      await loadTodayStatus();
+      invalidateCache('emp_att_today_');
+      await loadMyLeaves(false);
+      await loadTodayStatus(false);
     } catch (err) {
       setToast({ type: 'error', message: err.message || 'Failed to submit request.' });
     } finally {
@@ -439,7 +516,7 @@ export default function EmployeeAttendance({ currentUser, onBack = null, onNavig
                     ? 'badge-archived'
                     : todayData?.status === 'UNDERTIME'
                     ? 'badge-pending'
-                    : todayData?.status === 'OVERTIME'
+                    : todayData?.status === 'OVERTIME' || todayData?.status === 'Make-Up Duty'
                     ? 'badge-active'
                     : todayData?.on_approved_leave
                     ? 'badge-active'
@@ -456,9 +533,7 @@ export default function EmployeeAttendance({ currentUser, onBack = null, onNavig
                     : {}),
                 }}
               >
-                {todayData?.on_approved_leave
-                  ? `ON LEAVE (${todayData.leave_type})`
-                  : todayData?.status || 'PENDING PUNCH'}
+                {todayData?.status || 'PENDING PUNCH'}
               </span>
             </div>
 
@@ -580,7 +655,8 @@ export default function EmployeeAttendance({ currentUser, onBack = null, onNavig
                 )}
                 {todayData?.overtime_hours > 0 && (
                   <span style={{ fontSize: '11.5px', color: 'var(--green-600)', fontWeight: 600 }}>
-                    Authorized OT: {todayData.overtime_hours} hr(s)
+                    Extra / Make-Up: {todayData.overtime_hours} hr(s)
+                    {todayData?.makeup_credited_hours > 0 ? ` (+${todayData.makeup_credited_hours}h banked at ${todayData.makeup_rate || 1}x)` : ''}
                   </span>
                 )}
               </div>
@@ -766,6 +842,69 @@ export default function EmployeeAttendance({ currentUser, onBack = null, onNavig
       {/* TAB 2: TIME & SHIFT REQUESTS */}
       {activeTab === 'leaves' && (
         <div>
+          {/* Make-Up Duty Banked Hours Ledger Banner (CSC-DBM JC No. 2, s. 2004 Caps) */}
+          {(() => {
+            const bal = makeupBalance || todayData?.makeup_balance || {
+              available_hours: 0,
+              earned_hours: 0,
+              spent_hours: 0,
+              pending_deduction_hours: 0,
+              month_earned_hours: 0,
+              monthly_cap: 40,
+              balance_cap: 120,
+            };
+            return (
+              <div
+                className="card"
+                style={{
+                  padding: '16px 20px',
+                  marginBottom: '18px',
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))',
+                  gap: '14px',
+                  alignItems: 'center',
+                  background: '#fafbfc',
+                }}
+              >
+                <div>
+                  <div className="muted" style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                    Banked Make-Up Hours
+                  </div>
+                  <div style={{ fontSize: '22px', fontWeight: 800, color: 'var(--brand-700)', marginTop: '2px' }}>
+                    {Number(bal.available_hours || 0).toFixed(1)} hrs
+                    <span className="muted" style={{ fontSize: '12px', fontWeight: 500 }}> / {bal.balance_cap || 120}h cap</span>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="muted" style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                    Earned This Month
+                  </div>
+                  <div style={{ fontSize: '16px', fontWeight: 700, color: 'var(--ink-900)', marginTop: '3px' }}>
+                    {Number(bal.month_earned_hours || 0).toFixed(1)} hrs
+                    <span className="muted" style={{ fontSize: '12px', fontWeight: 500 }}> / {bal.monthly_cap || 40}h cap</span>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="muted" style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                    Lifetime Earned / Used
+                  </div>
+                  <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--ink-800)', marginTop: '4px' }}>
+                    +{Number(bal.earned_hours || 0).toFixed(1)}h earned &bull; -{Number(bal.spent_hours || 0).toFixed(1)}h used
+                    {Number(bal.pending_deduction_hours || 0) > 0 && (
+                      <span style={{ color: 'var(--amber-600)' }}> ({Number(bal.pending_deduction_hours).toFixed(1)}h pending)</span>
+                    )}
+                  </div>
+                </div>
+
+                <div style={{ fontSize: '11.5px', color: 'var(--ink-600)', lineHeight: 1.45 }}>
+                  <strong>CSC–DBM JC No. 2 Rates:</strong> Weekdays <strong>1.0x</strong> &bull; Weekends/Holidays <strong>1.5x</strong>. Banked after verified Time-In &amp; Time-Out.
+                </div>
+              </div>
+            );
+          })()}
+
           <div className="leave-management-grid">
           {/* File a Request Form */}
           <div className="card" style={{ padding: '24px' }}>
@@ -793,23 +932,26 @@ export default function EmployeeAttendance({ currentUser, onBack = null, onNavig
                 </label>
                 <select
                   value={leaveType}
-                  onChange={(e) => setLeaveType(e.target.value)}
+                  onChange={(e) => {
+                    const nextType = e.target.value;
+                    setLeaveType(nextType);
+                    if (nextType === 'Make-Up Duty' && startDate) {
+                      setEndDate(startDate);
+                    }
+                  }}
                   className="form-control"
                   style={{ width: '100%', padding: '9px 12px' }}
                 >
-                  <option value="Sick Leave">Sick Leave / Medical Excuse</option>
-                  <option value="Emergency Leave">Emergency Leave</option>
-                  <option value="Official Business (OB)">Official Business (OB) — Off Campus</option>
-                  <option value="Overtime (OT)">Overtime (OT) / Extended Shift Authorization</option>
-                  <option value="Bereavement">Bereavement Leave</option>
-                  <option value="Leave Without Pay">Leave of Absence Without Pay</option>
+                  <option value="Make-Up Duty">Make-Up Duty (Earn / Bank Hours)</option>
+                  <option value="Use Banked Hours">Use Banked Hours (Make-Up Offset)</option>
+                  <option value="Official Business (OB)">Official Business (OB) — Local Off-Campus</option>
                 </select>
               </div>
 
-              {leaveType === 'Overtime (OT)' ? (
+              {leaveType === 'Make-Up Duty' ? (
                 <div>
                   {startDate && (
-                    <div style={{ marginBottom: '10px' }}>
+                    <div style={{ marginBottom: '10px', display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
                       <span
                         style={{
                           display: 'inline-block',
@@ -817,20 +959,27 @@ export default function EmployeeAttendance({ currentUser, onBack = null, onNavig
                           fontWeight: 700,
                           padding: '3px 8px',
                           borderRadius: '6px',
-                          backgroundColor: isWeekendOt ? '#f3e8ff' : '#f1f5f9',
-                          color: isWeekendOt ? '#7e22ce' : '#334155',
-                          border: `1px solid ${isWeekendOt ? '#d8b4fe' : '#cbd5e1'}`,
+                          backgroundColor: isNonWorkingMakeup ? '#f3e8ff' : '#f1f5f9',
+                          color: isNonWorkingMakeup ? '#7e22ce' : '#334155',
+                          border: `1px solid ${isNonWorkingMakeup ? '#d8b4fe' : '#cbd5e1'}`,
                         }}
                       >
-                        {isWeekendOt ? `Weekend Duty · ${weekendDayLabel}` : 'Weekday Evening Extended Shift'}
+                        {selectedDateHoliday?.is_work_suspended
+                          ? `Holiday Duty (${selectedDateHoliday.name}) • 1.5x Rate`
+                          : isWeekendOt
+                          ? `Non-Working Day (${weekendDayLabel}) • 1.5x Rate`
+                          : 'Weekday Extended Shift (After 5:00 PM) • 1.0x Rate'}
+                      </span>
+                      <span style={{ fontSize: '12px', color: 'var(--ink-600)', fontWeight: 600 }}>
+                        Est. Credit: +{((parseFloat(overtimeHours) || 0) * makeupRate).toFixed(1)}h banked
                       </span>
                     </div>
                   )}
 
-                  <div className="leave-dates-row" style={{ marginBottom: '14px' }}>
+                  <div className="leave-dates-row" style={{ marginBottom: '10px' }}>
                     <div style={{ flex: 1 }}>
                       <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, marginBottom: '6px' }}>
-                        Target Overtime Date
+                        Target Duty Date
                       </label>
                       <input
                         type="date"
@@ -846,7 +995,7 @@ export default function EmployeeAttendance({ currentUser, onBack = null, onNavig
                     </div>
                     <div style={{ flex: 1 }}>
                       <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, marginBottom: '6px' }}>
-                        Estimated Hours
+                        Requested Duty Hours
                       </label>
                       <select
                         value={overtimeHours}
@@ -854,53 +1003,153 @@ export default function EmployeeAttendance({ currentUser, onBack = null, onNavig
                         className="form-control"
                         style={{ width: '100%', padding: '9px 12px' }}
                       >
-                        {(isWeekendOt
+                        {(isNonWorkingMakeup || !startDate
                           ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
                           : [1, 2, 3, 4, 5]
                         ).map((h) => (
                           <option key={h} value={h}>
-                            {h}.0 {h === 1 ? 'Hour' : 'Hours'}
+                            {h}.0 {h === 1 ? 'Hour' : 'Hours'} ({(h * makeupRate).toFixed(1)}h @ {makeupRate}x)
                           </option>
                         ))}
                       </select>
                     </div>
                   </div>
+                  <div style={{ marginBottom: '12px', padding: '9px 12px', borderRadius: '8px', background: '#f8fafc', border: '1px solid var(--line)', fontSize: '11.5px', color: 'var(--ink-600)', lineHeight: 1.45 }}>
+                    Strict COA rule: Hours are banked only after verified Time-In and Time-Out on the scheduled date (1h lunch deducted for spans over 5h on non-working days; capped at approved hours).
+                  </div>
                 </div>
-              ) : (
-                <div className="leave-dates-row">
-                  <div>
-                    <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, marginBottom: '6px' }}>
-                      Start Date
-                    </label>
-                    <input
-                      type="date"
-                      value={startDate}
-                      onChange={(e) => setStartDate(e.target.value)}
-                      className="form-control"
-                      style={{ width: '100%', padding: '9px 12px' }}
-                      required
-                    />
+              ) : leaveType === 'Use Banked Hours' ? (
+                <div>
+                  <div className="leave-dates-row">
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, marginBottom: '6px' }}>
+                        Start Date
+                      </label>
+                      <input
+                        type="date"
+                        value={startDate}
+                        min={currentMonthStartIso}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setStartDate(v);
+                          if (!endDate || endDate < v) setEndDate(v);
+                        }}
+                        className="form-control"
+                        style={{ width: '100%', padding: '9px 12px' }}
+                        required
+                      />
+                    </div>
+
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, marginBottom: '6px' }}>
+                        End Date
+                      </label>
+                      <input
+                        type="date"
+                        value={endDate}
+                        min={startDate || currentMonthStartIso}
+                        onChange={(e) => setEndDate(e.target.value)}
+                        className="form-control"
+                        style={{ width: '100%', padding: '9px 12px' }}
+                        required
+                      />
+                    </div>
                   </div>
 
-                  <div>
-                    <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, marginBottom: '6px' }}>
-                      End Date
-                    </label>
-                    <input
-                      type="date"
-                      value={endDate}
-                      onChange={(e) => setEndDate(e.target.value)}
-                      className="form-control"
-                      style={{ width: '100%', padding: '9px 12px' }}
-                      required
-                    />
+                  {offsetWorkdaysCount <= 1 && (
+                    <div style={{ marginBottom: '12px' }}>
+                      <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, marginBottom: '6px' }}>
+                        Time-Off Block (CSC–DBM JC No. 2, s. 2004)
+                      </label>
+                      <select
+                        value={offsetBlockHours}
+                        onChange={(e) => setOffsetBlockHours(e.target.value)}
+                        className="form-control"
+                        style={{ width: '100%', padding: '9px 12px' }}
+                      >
+                        <option value="8">Full Day Offset (8.0 Hours)</option>
+                        <option value="4">Half-Day Offset (4.0 Hours)</option>
+                      </select>
+                    </div>
+                  )}
+
+                  {startDate && (
+                    <div
+                      style={{
+                        marginBottom: '12px',
+                        padding: '10px 12px',
+                        borderRadius: '8px',
+                        fontSize: '12px',
+                        lineHeight: 1.45,
+                        background: availableBankedHours < requestedOffsetHours || offsetWorkdaysCount > 5 || offsetWorkdaysCount === 0 ? '#fef2f2' : '#ecfdf5',
+                        border: `1px solid ${availableBankedHours < requestedOffsetHours || offsetWorkdaysCount > 5 || offsetWorkdaysCount === 0 ? '#fecaca' : '#a7f3d0'}`,
+                        color: availableBankedHours < requestedOffsetHours || offsetWorkdaysCount > 5 || offsetWorkdaysCount === 0 ? '#991b1b' : '#065f46',
+                      }}
+                    >
+                      {offsetWorkdaysCount === 0 ? (
+                        <span>Selected dates fall only on weekends. Choose at least 1 workday.</span>
+                      ) : offsetWorkdaysCount > 5 ? (
+                        <span>Exceeds 5 consecutive working day limit ({offsetWorkdaysCount} workdays selected).</span>
+                      ) : availableBankedHours < requestedOffsetHours ? (
+                        <span>
+                          Insufficient balance: requires <strong>{requestedOffsetHours}h</strong> for {offsetWorkdaysCount} workday(s), but only <strong>{availableBankedHours.toFixed(1)}h</strong> available.
+                        </span>
+                      ) : (
+                        <span>
+                          Covers <strong>{offsetWorkdaysCount}</strong> workday(s) &bull; Deducts <strong>{requestedOffsetHours}h</strong> &bull; Remaining after approval: <strong>{(availableBankedHours - requestedOffsetHours).toFixed(1)}h</strong>
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div>
+                  <div className="leave-dates-row">
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, marginBottom: '6px' }}>
+                        Start Date
+                      </label>
+                      <input
+                        type="date"
+                        value={startDate}
+                        onChange={(e) => {
+                          setStartDate(e.target.value);
+                          if (!endDate || endDate < e.target.value) setEndDate(e.target.value);
+                        }}
+                        className="form-control"
+                        style={{ width: '100%', padding: '9px 12px' }}
+                        required
+                      />
+                    </div>
+
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, marginBottom: '6px' }}>
+                        End Date
+                      </label>
+                      <input
+                        type="date"
+                        value={endDate}
+                        min={startDate || undefined}
+                        onChange={(e) => setEndDate(e.target.value)}
+                        className="form-control"
+                        style={{ width: '100%', padding: '9px 12px' }}
+                        required
+                      />
+                    </div>
+                  </div>
+                  <div style={{ marginBottom: '12px', padding: '9px 12px', borderRadius: '8px', background: '#eff6ff', border: '1px solid #bfdbfe', fontSize: '11.5px', color: '#1e40af', lineHeight: 1.45 }}>
+                    Local off-campus university travel/deliverables per COA Resolution No. 2021-044 &amp; EO No. 77, s. 2019.
                   </div>
                 </div>
               )}
 
               <div style={{ marginBottom: '18px' }}>
                 <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, marginBottom: '6px' }}>
-                  {leaveType === 'Overtime (OT)' ? 'Deliverables & Work Justification' : 'Justification / Specific Reason'}
+                  {leaveType === 'Make-Up Duty'
+                    ? 'Deliverables & Work Plan'
+                    : leaveType === 'Use Banked Hours'
+                    ? 'Reason / Handover Notes'
+                    : 'Off-Campus Assignment & Deliverables'}
                 </label>
                 <PredictiveTextarea
                   id="leaveReasonInput"
@@ -908,32 +1157,32 @@ export default function EmployeeAttendance({ currentUser, onBack = null, onNavig
                   value={leaveReason}
                   onChange={(e) => setLeaveReason(e.target.value)}
                   placeholder={
-                    leaveType === 'Overtime (OT)'
-                      ? isWeekendOt
-                        ? "Detail the specific weekend tasks, student consultation, laboratory maintenance, or make-up deliverables to be executed on campus..."
-                        : "Detail the urgent tasks, document preparations, or lab maintenance to be executed during overtime..."
-                      : "State the reason for absence or off-campus assignment for Department Head review..."
+                    leaveType === 'Make-Up Duty'
+                      ? 'Detail the specific deliverables, laboratory maintenance, or office outputs to accomplish during Make-Up Duty...'
+                      : leaveType === 'Use Banked Hours'
+                      ? 'State the reason for using banked hours and confirm handover/coverage of urgent tasks...'
+                      : 'Detail the official local off-campus assignment, venue, and contract deliverables...'
                   }
                   contextType={
-                    leaveType === 'Overtime (OT)'
-                      ? 'overtime'
-                      : leaveType?.toLowerCase().includes('official business') || leaveType?.toLowerCase().includes('ob')
-                      ? 'official_business'
-                      : 'leave'
+                    leaveType === 'Make-Up Duty'
+                      ? 'makeup_duty'
+                      : leaveType === 'Use Banked Hours'
+                      ? 'use_banked_hours'
+                      : 'official_business'
                   }
                   fieldName={
-                    leaveType === 'Overtime (OT)'
-                      ? `overtimeDeliverables (${overtimeHours} hrs)`
-                      : `leaveReason (${leaveType})`
+                    leaveType === 'Make-Up Duty'
+                      ? `makeupDeliverables (${overtimeHours} hrs)`
+                      : `requestReason (${leaveType})`
                   }
                   role={currentUser?.job_title || currentUser?.jobTitle || 'COS Personnel'}
                   department={typeof currentUser?.department === 'object' ? (currentUser?.department?.name || 'Computer Studies Department') : (currentUser?.department || 'Computer Studies Department')}
                   itemContext={
-                    leaveType === 'Overtime (OT)'
-                      ? `Overtime Request for ${startDate || 'target date'} (${overtimeHours} hours${isWeekendOt ? `, ${weekendDayLabel} Weekend Duty` : ', Weekday Evening Shift'}). Planned work outputs and tasks.`
-                      : leaveType?.toLowerCase().includes('official business') || leaveType?.toLowerCase().includes('ob')
-                      ? `Official Business (OB) Slip for ${startDate || 'date'} to ${endDate || 'date'}. University off-campus travel assignment.`
-                      : `Leave Request (${leaveType}) for ${startDate || 'date'} to ${endDate || 'date'}. Absence from campus with handover.`
+                    leaveType === 'Make-Up Duty'
+                      ? `Make-Up Duty Request for ${startDate || 'target date'} (${overtimeHours} hrs at ${makeupRate}x rate).`
+                      : leaveType === 'Use Banked Hours'
+                      ? `Use Banked Hours Offset for ${startDate || 'date'} to ${endDate || 'date'} (${requestedOffsetHours} hrs).`
+                      : `Official Business (OB) Slip for ${startDate || 'date'} to ${endDate || 'date'}. Local off-campus assignment.`
                   }
                   required
                 />
@@ -941,7 +1190,13 @@ export default function EmployeeAttendance({ currentUser, onBack = null, onNavig
 
               <button
                 type="submit"
-                disabled={isSubmittingLeave || todayData?.is_contract_active === false}
+                disabled={
+                  isSubmittingLeave ||
+                  todayData?.is_contract_active === false ||
+                  (leaveType === 'Use Banked Hours' &&
+                    startDate &&
+                    (availableBankedHours < requestedOffsetHours || offsetWorkdaysCount === 0 || offsetWorkdaysCount > 5))
+                }
                 className="btn btn-primary"
                 style={{
                   width: '100%',
@@ -958,9 +1213,11 @@ export default function EmployeeAttendance({ currentUser, onBack = null, onNavig
                 <Send size={15} />
                 {isSubmittingLeave
                   ? 'Submitting Request...'
-                  : leaveType === 'Overtime (OT)'
-                  ? 'Request Overtime Authorization'
-                  : 'Submit to Department Head'}
+                  : leaveType === 'Make-Up Duty'
+                  ? 'Submit Make-Up Duty Request'
+                  : leaveType === 'Use Banked Hours'
+                  ? 'Submit Banked Hours Offset'
+                  : 'Submit Official Business Slip'}
               </button>
             </form>
           </div>
@@ -999,7 +1256,7 @@ export default function EmployeeAttendance({ currentUser, onBack = null, onNavig
                 <tr>
                   <th>Category</th>
                   <th>Schedule</th>
-                  <th>Scope</th>
+                  <th>Scope &amp; Credits</th>
                   <th>Status</th>
                   <th>Notes</th>
                 </tr>
@@ -1019,9 +1276,7 @@ export default function EmployeeAttendance({ currentUser, onBack = null, onNavig
                   </tr>
                 ) : (
                   visibleItems.map((l) => {
-                    const isOt = l.leave_type?.toLowerCase().includes('overtime');
-                    const isOb = l.leave_type?.toLowerCase().includes('official business') || l.leave_type?.toLowerCase().includes('ob');
-                    const otHours = l.hours || l.reason?.match(/\[(?:Weekend OT · )?([0-9.]+)\s*hr\(s\)/)?.[1];
+                    const badge = getRequestBadgeStyle(l);
                     const statusMeta = formatRequestStatus(l.status);
                     return (
                       <tr key={l.id}>
@@ -1033,9 +1288,9 @@ export default function EmployeeAttendance({ currentUser, onBack = null, onNavig
                               borderRadius: '6px',
                               fontSize: '12px',
                               fontWeight: 600,
-                              background: isOt ? '#f5f3ff' : isOb ? '#eff6ff' : '#f8fafc',
-                              color: isOt ? '#6d28d9' : isOb ? '#1d4ed8' : '#334155',
-                              border: `1px solid ${isOt ? '#ddd6fe' : isOb ? '#bfdbfe' : '#e2e8f0'}`,
+                              background: badge.bg,
+                              color: badge.color,
+                              border: `1px solid ${badge.border}`,
                             }}
                           >
                             {l.leave_type}
@@ -1045,7 +1300,7 @@ export default function EmployeeAttendance({ currentUser, onBack = null, onNavig
                           {l.start_date === l.end_date ? l.start_date : `${l.start_date} to ${l.end_date}`}
                         </td>
                         <td style={{ fontSize: '12.5px' }}>
-                          {isOt ? `${otHours ? `${otHours} hr(s)` : 'Overtime'}` : `${l.days_count} day(s)`}
+                          {formatRequestScope(l)}
                         </td>
                         <td>
                           <span className={`badge ${statusMeta.badgeClass}`} style={{ fontSize: '11.5px' }}>

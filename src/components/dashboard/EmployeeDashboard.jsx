@@ -204,11 +204,11 @@ export default function EmployeeDashboard({
           </div>
         </div>
 
-        {/* Panel 2: Attendance (Today's Clock In / Out & Leaves) */}
+        {/* Panel 2: Attendance (Today's Clock In / Out & Time Requests) */}
         <div
           className="card stat-card stat-card-clickable"
           onClick={() => onNavigate('employee_attendance')}
-          title="Click to clock in/out and apply for leave"
+          title="Click to clock in/out and manage Make-Up Duty or requests"
         >
           <div className="stat-top">
             <span className="stat-label">Attendance</span>
@@ -227,14 +227,14 @@ export default function EmployeeDashboard({
                 : todayAttendance.has_timed_in
                 ? `Timed In (${todayAttendance.time_in})`
                 : todayAttendance.on_approved_leave
-                ? `On Leave (${todayAttendance.leave_type})`
+                ? (todayAttendance.status || todayAttendance.leave_type)
                 : 'Pending Clock-In'
             ) : (
               <span className="skeleton-shimmer" style={{ width: '130px', height: '20px' }} />
             )}
           </div>
           <div className="stat-sub" style={{ color: 'var(--brand-700)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-            <span>Clock In / Out & Apply Leave</span>
+            <span>Clock In / Out &amp; Shift Requests</span>
             <ArrowRight size={14} />
           </div>
         </div>

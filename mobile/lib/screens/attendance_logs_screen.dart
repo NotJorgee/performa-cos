@@ -196,8 +196,8 @@ String _toneFor(String status, String badge) {
   if (s.contains('on-time') || b == 'on_time') return 'on_time';
   if (s.contains('late') || b == 'late') return 'late';
   if (s.contains('undertime') || b == 'undertime') return 'undertime';
-  if (s.contains('overtime') || b == 'overtime') return 'overtime';
-  if (s.contains('approved') || s.contains('leave') || b == 'leave') return 'leave';
+  if (s.contains('make-up') || s.contains('overtime') || b == 'overtime') return 'overtime';
+  if (s.contains('offset') || s.contains('approved') || s.contains('leave') || b == 'leave') return 'leave';
   if (s.contains('absent') || b == 'absent') return 'absent';
   if (s.contains('weekend') || b == 'weekend') return 'weekend';
   if (s.contains('pending') || b == 'pending') return 'pending_review';

@@ -358,9 +358,9 @@ export default function HistoricalAttendanceRoster({
               <option value="on_time">Present (On-Time)</option>
               <option value="late">Late Arrivals</option>
               <option value="undertime">Undertime</option>
-              <option value="leave">On Leave</option>
+              <option value="leave">Excused / Offset / OB</option>
               <option value="holiday">Official Holiday</option>
-              <option value="holiday_duty">Holiday Duty / Overtime</option>
+              <option value="holiday_duty">Make-Up / Holiday Duty</option>
               <option value="pending">Not Timed In</option>
             </select>
 

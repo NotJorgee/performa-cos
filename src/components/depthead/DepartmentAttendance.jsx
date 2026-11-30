@@ -24,6 +24,9 @@ import {
   formatRequestStatus,
   partitionRequestsByTimeline,
   REQUEST_BUCKET_META,
+  getRequestBadgeStyle,
+  formatRequestScope,
+  resolveCosRequestKind,
 } from '../../utils/requestHelpers';
 
 export default function DepartmentAttendance({ currentUser, onBack = null, initialTab = 'radar' }) {
@@ -671,10 +674,8 @@ export default function DepartmentAttendance({ currentUser, onBack = null, initi
                       </td>
                     </tr>
                   ) : (
-                    visibleItems.map((l) => {
-                      const isOt = l.leave_type?.toLowerCase().includes('overtime');
-                      const isOb = l.leave_type?.toLowerCase().includes('official business') || l.leave_type?.toLowerCase().includes('ob');
-                      const otHours = l.hours || l.reason?.match(/\[(?:Weekend OT · )?([0-9.]+)\s*hr\(s\)/)?.[1];
+                  visibleItems.map((l) => {
+                      const badge = getRequestBadgeStyle(l);
                       const cleanReason = l.reason?.replace(/^\[[^\]]+\]\s*/, '') || l.reason;
                       const statusMeta = formatRequestStatus(l.status);
                       return (
@@ -691,20 +692,19 @@ export default function DepartmentAttendance({ currentUser, onBack = null, initi
                                 borderRadius: '6px',
                                 fontSize: '12px',
                                 fontWeight: 600,
-                                background: isOt ? '#f5f3ff' : isOb ? '#eff6ff' : '#f8fafc',
-                                color: isOt ? '#6d28d9' : isOb ? '#1d4ed8' : '#334155',
-                                border: `1px solid ${isOt ? '#ddd6fe' : isOb ? '#bfdbfe' : '#e2e8f0'}`,
+                                background: badge.bg,
+                                color: badge.color,
+                                border: `1px solid ${badge.border}`,
                               }}
                             >
                               {l.leave_type}
                             </span>
                           </td>
                           <td style={{ fontSize: '12.5px' }}>
-                            {isOt
-                              ? `${l.start_date} (${otHours ? `${otHours} hrs` : 'Overtime'})`
-                              : l.start_date === l.end_date
-                              ? `${l.start_date}`
-                              : `${l.start_date} to ${l.end_date}`}
+                            {l.start_date === l.end_date ? l.start_date : `${l.start_date} to ${l.end_date}`}
+                            <div className="muted" style={{ fontSize: '11.5px', fontWeight: 600 }}>
+                              {formatRequestScope(l)}
+                            </div>
                           </td>
                           <td style={{ fontSize: '12px', maxWidth: '240px' }}>
                             {cleanReason}
@@ -768,11 +768,12 @@ export default function DepartmentAttendance({ currentUser, onBack = null, initi
         />
       )}
 
-      {/* Review / View Leave Modal */}
+      {/* Review / View Time & Shift Request Modal */}
       {selectedLeave && (() => {
-        const isOt = selectedLeave.leave_type?.toLowerCase().includes('overtime');
-        const isOb = selectedLeave.leave_type?.toLowerCase().includes('official business') || selectedLeave.leave_type?.toLowerCase().includes('ob');
-        const otHours = selectedLeave.hours || selectedLeave.reason?.match(/\[(?:Weekend OT · )?([0-9.]+)\s*hr\(s\)/)?.[1];
+        const reqKind = resolveCosRequestKind(selectedLeave);
+        const isMakeup = reqKind === 'MAKEUP_DUTY';
+        const isOffset = reqKind === 'USE_BANKED_HOURS';
+        const isOb = reqKind === 'OFFICIAL_BUSINESS';
         const cleanReason = selectedLeave.reason?.replace(/^\[[^\]]+\]\s*/, '') || selectedLeave.reason;
 
         return (
@@ -793,8 +794,8 @@ export default function DepartmentAttendance({ currentUser, onBack = null, initi
                     <Calendar size={18} color="var(--brand-700)" />
                     <span>
                       {selectedLeave.status === 'PENDING_DEPT_HEAD'
-                        ? (isOt ? 'Review Overtime Request' : 'Review Time & Shift Request')
-                        : (isOt ? 'Overtime Request Details' : 'Time & Shift Request Details')}
+                        ? (isMakeup ? 'Review Make-Up Duty Request' : isOffset ? 'Review Banked Hours Offset' : 'Review Time & Shift Request')
+                        : (isMakeup ? 'Make-Up Duty Request Details' : isOffset ? 'Banked Hours Offset Details' : 'Time & Shift Request Details')}
                     </span>
                   </div>
                   <div className="muted" style={{ fontSize: '12.5px', marginTop: '2px' }}>
@@ -814,7 +815,7 @@ export default function DepartmentAttendance({ currentUser, onBack = null, initi
                 </button>
               </div>
 
-              {/* Leave Details Grid */}
+              {/* Request Details Grid */}
               <div
                 style={{
                   display: 'grid',
@@ -829,16 +830,21 @@ export default function DepartmentAttendance({ currentUser, onBack = null, initi
               >
                 <div>
                   <span className="muted" style={{ fontSize: '11.5px', display: 'block', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                    Leave Category
+                    Request Category
                   </span>
                   <strong style={{ fontSize: '14px', color: 'var(--ink-900)' }}>
                     {selectedLeave.leave_type}
                   </strong>
+                  {isOffset && typeof selectedLeave.employee_available_balance === 'number' && (
+                    <div style={{ fontSize: '11.5px', color: '#047857', fontWeight: 600, marginTop: '2px' }}>
+                      Available Balance: {selectedLeave.employee_available_balance.toFixed(1)}h
+                    </div>
+                  )}
                 </div>
 
                 <div>
                   <span className="muted" style={{ fontSize: '11.5px', display: 'block', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                    Duration &amp; Inclusive Dates
+                    Schedule &amp; Credit Scope
                   </span>
                   <strong style={{ fontSize: '14px', color: 'var(--ink-900)' }}>
                     {selectedLeave.start_date === selectedLeave.end_date
@@ -848,13 +854,11 @@ export default function DepartmentAttendance({ currentUser, onBack = null, initi
                   <div
                     style={{
                       fontSize: '11.5px',
-                      fontWeight: isOt ? 600 : 400,
-                      color: isOt ? '#6d28d9' : 'var(--ink-500)',
+                      fontWeight: isMakeup || isOffset ? 600 : 400,
+                      color: isMakeup ? '#6d28d9' : isOffset ? '#047857' : 'var(--ink-500)',
                     }}
                   >
-                    {isOt
-                      ? `${otHours ? `${otHours} hr(s) Overtime` : 'Overtime Request'}`
-                      : `(${selectedLeave.days_count} working day${selectedLeave.days_count > 1 ? 's' : ''})`}
+                    {formatRequestScope(selectedLeave)}
                   </div>
                 </div>
 
@@ -880,7 +884,7 @@ export default function DepartmentAttendance({ currentUser, onBack = null, initi
               {/* Employee Justification */}
               <div style={{ marginBottom: '18px' }}>
                 <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, marginBottom: '6px', color: 'var(--ink-800)' }}>
-                  {isOt ? 'Employee Deliverables & Work Justification' : 'Employee Justification & Particulars'}
+                  {isMakeup ? 'Deliverables & Work Plan' : isOffset ? 'Offset Reason & Handover Notes' : 'Off-Campus Justification & Deliverables'}
                 </label>
                 <div
                   style={{
@@ -943,17 +947,19 @@ export default function DepartmentAttendance({ currentUser, onBack = null, initi
                       value={reviewNotes}
                       onChange={(e) => setReviewNotes(e.target.value)}
                       placeholder={
-                        isOt
-                          ? "State overtime endorsement conditions, deliverables verification, or safety protocols..."
+                        isMakeup
+                          ? 'State Make-Up Duty endorsement notes or deliverable verification conditions...'
+                          : isOffset
+                          ? 'Confirm banked hour deduction approval and task handover coverage...'
                           : isOb
-                          ? "State official business endorsement notes or reporting requirements..."
-                          : "Provide notes, conditions, or recommendations..."
+                          ? 'State official business endorsement notes or reporting requirements...'
+                          : 'Provide notes, conditions, or recommendations...'
                       }
-                      contextType={isOt ? 'overtime_review' : isOb ? 'ob_review' : 'leave_review'}
-                      fieldName={isOt ? 'supervisorOvertimeRemarks' : isOb ? 'supervisorObRemarks' : 'supervisorLeaveRemarks'}
+                      contextType={isMakeup ? 'makeup_review' : isOffset ? 'offset_review' : isOb ? 'ob_review' : 'leave_review'}
+                      fieldName={isMakeup ? 'supervisorMakeupRemarks' : isOffset ? 'supervisorOffsetRemarks' : isOb ? 'supervisorObRemarks' : 'supervisorLeaveRemarks'}
                       role={currentUser?.job_title || 'Department Head'}
                       department={typeof currentUser?.department === 'object' ? (currentUser?.department?.name || selectedLeave?.department || 'Academic Department') : (currentUser?.department || selectedLeave?.department || 'Academic Department')}
-                      itemContext={`Employee: ${selectedLeave.employee_name}. Request Type: ${selectedLeave.leave_type}${otHours ? ` (${otHours} hrs Overtime)` : ''}. Date: ${selectedLeave.start_date}. Employee Stated Deliverables/Reason: "${cleanReason}"`}
+                      itemContext={`Employee: ${selectedLeave.employee_name}. Category: ${selectedLeave.leave_type} (${formatRequestScope(selectedLeave)}). Date: ${selectedLeave.start_date}. Particulars: "${cleanReason}"`}
                       recentTasks={[cleanReason]}
                       autoFocus
                     />
