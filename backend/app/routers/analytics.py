@@ -217,9 +217,12 @@ def get_employee_dashboard_metrics(
         if days_until_expiration > 30:
             intent_status = "Contract Active"
         else:
-            # Guard: if renewal was submitted before current contract start, treat as prior term (only if contract start has already occurred)
-            if latest_renewal and current_user.contract_start_date and latest_renewal.submitted_at:
-                if current_user.contract_start_date <= today and latest_renewal.submitted_at.date() < current_user.contract_start_date:
+            # Guard: ignore renewals from prior completed terms (before current start, or an already-approved prior extension)
+            if latest_renewal and latest_renewal.submitted_at:
+                sub_date = latest_renewal.submitted_at.date()
+                if current_user.contract_start_date and current_user.contract_start_date <= today and sub_date < current_user.contract_start_date:
+                    latest_renewal = None
+                elif latest_renewal.hrmo_approval == "Approved" and contract_end and (contract_end - sub_date).days > 35:
                     latest_renewal = None
             if not latest_renewal:
                 intent_status = "Open for Intent Confirmation"

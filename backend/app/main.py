@@ -1354,8 +1354,18 @@ def finalize_contract_renewal(
 
     if is_renewed:
         emp.total_contracts = (emp.total_contracts or 0) + 1
-        new_start = (emp.contract_end_date + datetime.timedelta(days=1)) if emp.contract_end_date else datetime.date.today()
-        emp.contract_start_date = new_start
+        pht_today = (datetime.datetime.utcnow() + datetime.timedelta(hours=8)).date()
+        # Preserve current active contract_start_date on continuous/pre-expiration renewals
+        # so the employee keeps full access through the remainder of their current term.
+        if emp.contract_start_date is None or emp.contract_end_date is None:
+            new_start = pht_today
+            emp.contract_start_date = new_start
+        elif emp.contract_end_date < pht_today - datetime.timedelta(days=1):
+            new_start = pht_today
+            emp.contract_start_date = new_start
+        else:
+            new_start = emp.contract_end_date + datetime.timedelta(days=1)
+
         from .routers.system_settings import get_system_setting, calculate_contract_end_date
         policy_val = get_system_setting(db, "cos_contract_duration_months", default="6")
         try:
