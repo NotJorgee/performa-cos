@@ -168,6 +168,17 @@ export default function DepartmentAttendance({ currentUser, onBack = null, initi
     };
   }, []);
 
+  // Visible-only 60-second background sync while viewing the live map tab
+  useEffect(() => {
+    if (activeTab !== 'radar') return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadRoster(true);
+      }
+    }, 60000);
+    return () => clearInterval(timer);
+  }, [activeTab, selectedDeptId]);
+
   // Handle Leave Review (Approve/Reject)
   const handleReviewLeave = async (action, e) => {
     if (e) e.preventDefault();
@@ -365,7 +376,6 @@ export default function DepartmentAttendance({ currentUser, onBack = null, initi
           <LivePresenceMapRoster
             roster={rosterData?.roster || []}
             loading={isLoading}
-            onRefresh={() => loadRoster(false)}
           />
         </div>
       )}

@@ -4,7 +4,6 @@ import 'leaflet/dist/leaflet.css';
 import {
   MapPin,
   Search,
-  RefreshCw,
   Layers,
   AlertTriangle,
   ShieldCheck,
@@ -425,30 +424,6 @@ export default function LivePresenceMapRoster({
             <Layers size={13} />
             {tileMode === 'streets' ? 'Satellite' : 'Streets'}
           </button>
-
-          {onRefresh && (
-            <button
-              type="button"
-              onClick={onRefresh}
-              disabled={loading}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px',
-                padding: '5px 10px',
-                fontSize: '12px',
-                fontWeight: 700,
-                borderRadius: '8px',
-                border: '1px solid #8a1538',
-                background: '#8a1538',
-                color: '#ffffff',
-                cursor: loading ? 'wait' : 'pointer',
-              }}
-            >
-              <RefreshCw size={13} />
-              {loading ? 'Syncing...' : 'Refresh'}
-            </button>
-          )}
         </div>
       </div>
 

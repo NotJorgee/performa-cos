@@ -163,6 +163,18 @@ export default function CampusAttendance({ currentUser, onBack = null, initialTa
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, []);
+
+  // Visible-only 60-second background sync while viewing the live map tab
+  useEffect(() => {
+    if (activeTab !== 'overview') return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadOverview(true);
+        loadCampusRoster(true);
+      }
+    }, 60000);
+    return () => clearInterval(timer);
+  }, [activeTab]);
   // Export DTR & Accomplishment Data (Excel .xlsx)
   const handleExportData = () => {
     if (!payrollPacket || !payrollPacket.records) return;
@@ -407,10 +419,6 @@ export default function CampusAttendance({ currentUser, onBack = null, initialTa
             departments={uniqueDepartments}
             selectedDepartment={selectedDeptFilter}
             onSelectDepartment={setSelectedDeptFilter}
-            onRefresh={() => {
-              loadOverview(false);
-              loadCampusRoster(false);
-            }}
           />
         </div>
       )}
