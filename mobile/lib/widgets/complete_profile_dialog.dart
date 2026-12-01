@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../services/api.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
+import '../utils/format.dart';
 import '../widgets/common.dart';
 
 /// Prompts newly onboarded COS Employees to provide their required job designation,
@@ -25,7 +26,8 @@ class _CompleteProfileDialog extends StatefulWidget {
 class _CompleteProfileDialogState extends State<_CompleteProfileDialog> {
   final _job = TextEditingController();
   final _phone = TextEditingController();
-  final _emergency = TextEditingController();
+  final _emergencyPerson = TextEditingController();
+  final _emergencyPhone = TextEditingController();
   final _office = TextEditingController();
 
   bool _submitting = false;
@@ -44,7 +46,9 @@ class _CompleteProfileDialogState extends State<_CompleteProfileDialog> {
         _job.text = j;
       }
       _phone.text = user.contactNumber;
-      _emergency.text = user.emergencyContact;
+      final parsedEmergency = splitEmergencyContact(user.emergencyContact);
+      _emergencyPerson.text = parsedEmergency.person;
+      _emergencyPhone.text = parsedEmergency.phone;
       _office.text = user.officeLocation;
     }
   }
@@ -53,7 +57,8 @@ class _CompleteProfileDialogState extends State<_CompleteProfileDialog> {
   void dispose() {
     _job.dispose();
     _phone.dispose();
-    _emergency.dispose();
+    _emergencyPerson.dispose();
+    _emergencyPhone.dispose();
     _office.dispose();
     super.dispose();
   }
@@ -62,7 +67,9 @@ class _CompleteProfileDialogState extends State<_CompleteProfileDialog> {
     setState(() => _error = null);
     final cleanJob = _job.text.trim();
     final cleanPhone = _phone.text.trim();
-    final cleanEmergency = _emergency.text.trim();
+    final cleanEmergencyPerson = _emergencyPerson.text.trim();
+    final cleanEmergencyPhone = _emergencyPhone.text.trim();
+    final cleanEmergency = combineEmergencyContact(cleanEmergencyPerson, cleanEmergencyPhone);
     final cleanOffice = _office.text.trim();
 
     if (cleanJob.isEmpty) {
@@ -73,8 +80,12 @@ class _CompleteProfileDialogState extends State<_CompleteProfileDialog> {
       setState(() => _error = 'Please enter your official contact / mobile phone number.');
       return;
     }
-    if (cleanEmergency.isEmpty) {
-      setState(() => _error = 'Please enter your emergency contact person and phone number.');
+    if (cleanEmergencyPerson.isEmpty) {
+      setState(() => _error = 'Please enter your emergency contact person name.');
+      return;
+    }
+    if (cleanEmergencyPhone.isEmpty) {
+      setState(() => _error = 'Please enter your emergency contact phone number.');
       return;
     }
     if (cleanOffice.isEmpty) {
@@ -212,17 +223,28 @@ class _CompleteProfileDialogState extends State<_CompleteProfileDialog> {
                     const MutedText('Used by HRMO and your department head for official communications.', size: 11),
                     const SizedBox(height: 14),
 
-                    const FieldLabel('Emergency Contact Person & Phone', required: true),
+                    const FieldLabel('Emergency Contact Person', required: true),
                     TextField(
-                      controller: _emergency,
+                      controller: _emergencyPerson,
                       textCapitalization: TextCapitalization.words,
                       decoration: const InputDecoration(
                         prefixIcon: Icon(Icons.contact_emergency_outlined, size: 18),
-                        hintText: 'e.g. Juan Dela Cruz (Spouse) - 0123 456 7890',
+                        hintText: 'e.g. Juan Dela Cruz (Spouse)',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+
+                    const FieldLabel('Emergency Contact Number', required: true),
+                    TextField(
+                      controller: _emergencyPhone,
+                      keyboardType: TextInputType.phone,
+                      decoration: const InputDecoration(
+                        prefixIcon: Icon(Icons.phone_in_talk_outlined, size: 18),
+                        hintText: 'e.g. 0917 123 4567',
                       ),
                     ),
                     const SizedBox(height: 4),
-                    const MutedText('Primary contact person in case of campus emergencies.', size: 11),
+                    const MutedText('Primary contact person and phone number in case of campus emergencies.', size: 11),
                     const SizedBox(height: 14),
 
                     const FieldLabel('Office Station / Room Assignment', required: true),

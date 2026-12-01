@@ -627,7 +627,7 @@ export default function EmployeeAttendance({ currentUser, onBack = null, onNavig
               }}
             >
               <div>
-                <div className="muted" style={{ fontSize: '11.5px', fontWeight: 700, letterSpacing: '0.04em' }}>TIME IN</div>
+                <div className="muted" style={{ fontSize: '11.5px', fontWeight: 700, letterSpacing: '0.04em' }}>ARRIVED</div>
                 <div style={{ fontSize: '20px', fontWeight: 700, color: 'var(--ink-900)', marginTop: '4px' }}>
                   {todayData?.time_in || '—'}
                 </div>
@@ -644,7 +644,7 @@ export default function EmployeeAttendance({ currentUser, onBack = null, onNavig
               </div>
 
               <div>
-                <div className="muted" style={{ fontSize: '11.5px', fontWeight: 700, letterSpacing: '0.04em' }}>TIME OUT</div>
+                <div className="muted" style={{ fontSize: '11.5px', fontWeight: 700, letterSpacing: '0.04em' }}>LEFT</div>
                 <div style={{ fontSize: '20px', fontWeight: 700, color: 'var(--ink-900)', marginTop: '4px' }}>
                   {todayData?.time_out || '—'}
                 </div>

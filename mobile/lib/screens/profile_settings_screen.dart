@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import '../services/api.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
+import '../utils/format.dart';
 import '../widgets/app_shell.dart';
 import '../widgets/avatar_crop_dialog.dart';
 import '../widgets/common.dart';
@@ -26,7 +27,8 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
 
   final _contact = TextEditingController();
   final _altEmail = TextEditingController();
-  final _emergency = TextEditingController();
+  final _emergencyPerson = TextEditingController();
+  final _emergencyPhone = TextEditingController();
   final _office = TextEditingController();
   String? _avatarUrl;
   Uint8List? _avatarBytes;
@@ -64,7 +66,9 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
     final user = AppScope.read(context).user!;
     _contact.text = user.contactNumber;
     _altEmail.text = user.alternateEmail;
-    _emergency.text = user.emergencyContact;
+    final parsedEmergency = splitEmergencyContact(user.emergencyContact);
+    _emergencyPerson.text = parsedEmergency.person;
+    _emergencyPhone.text = parsedEmergency.phone;
     _office.text = user.officeLocation;
     _avatarUrl = user.avatarUrl;
     _loadFreshProfile();
@@ -78,7 +82,9 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
       setState(() {
         _contact.text = '${me['contactNumber'] ?? ''}';
         _altEmail.text = '${me['alternateEmail'] ?? ''}';
-        _emergency.text = '${me['emergencyContact'] ?? ''}';
+        final parsedEmergency = splitEmergencyContact('${me['emergencyContact'] ?? ''}');
+        _emergencyPerson.text = parsedEmergency.person;
+        _emergencyPhone.text = parsedEmergency.phone;
         _office.text = '${me['officeLocation'] ?? ''}';
         if ((me['avatarUrl'] ?? '').toString().isNotEmpty && !_pendingAvatar) _avatarUrl = me['avatarUrl'].toString();
       });
@@ -145,17 +151,18 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
         if (url == null || url.isEmpty) throw ApiException('Avatar upload did not return a storage URL.');
         finalUrl = url;
       }
+      final combinedEmergency = combineEmergencyContact(_emergencyPerson.text, _emergencyPhone.text);
       await Api.instance.updateContact(user.id, {
         'contact_number': _contact.text.trim(),
         'alternate_email': _altEmail.text.trim(),
-        'emergency_contact': _emergency.text.trim(),
+        'emergency_contact': combinedEmergency,
         'office_location': _office.text.trim(),
         'avatar_url': finalUrl,
       });
       await Api.instance.updateStoredUser({
         'contactNumber': _contact.text.trim(),
         'alternateEmail': _altEmail.text.trim(),
-        'emergencyContact': _emergency.text.trim(),
+        'emergencyContact': combinedEmergency,
         'officeLocation': _office.text.trim(),
         'avatarUrl': finalUrl,
       });
@@ -164,7 +171,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
         clearAvatar: finalUrl == null,
         contactNumber: _contact.text.trim(),
         alternateEmail: _altEmail.text.trim(),
-        emergencyContact: _emergency.text.trim(),
+        emergencyContact: combinedEmergency,
         officeLocation: _office.text.trim(),
       ));
       if (!mounted) return;
@@ -377,8 +384,19 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
           const FieldLabel('Alternate Recovery Email'),
           TextField(controller: _altEmail, keyboardType: TextInputType.emailAddress, decoration: dec('Enter alternate email')),
           const SizedBox(height: 12),
-          const FieldLabel('Emergency Contact Person & Phone'),
-          TextField(controller: _emergency, decoration: dec('Enter emergency contact person & phone')),
+          const FieldLabel('Emergency Contact Person'),
+          TextField(
+            controller: _emergencyPerson,
+            textCapitalization: TextCapitalization.words,
+            decoration: dec('e.g. Juan Dela Cruz (Spouse)'),
+          ),
+          const SizedBox(height: 12),
+          const FieldLabel('Emergency Contact Number'),
+          TextField(
+            controller: _emergencyPhone,
+            keyboardType: TextInputType.phone,
+            decoration: dec('e.g. 0917 123 4567'),
+          ),
           const SizedBox(height: 12),
           const FieldLabel('Office Station / Room Location'),
           TextField(controller: _office, decoration: dec('Enter office / room location')),

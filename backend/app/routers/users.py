@@ -19,7 +19,7 @@ from ..auth import (
     assemble_full_name,
 )
 from .auth import _add_six_months
-from ..email_service import send_welcome_email
+from ..email_service import send_welcome_email, send_contract_assigned_email
 from ..id_generator import generate_evsu_employee_id
 from .audit import log_audit
 from ..department_helpers import (
@@ -250,6 +250,31 @@ def create_user_manual(
     if payload.send_welcome_email:
         background_tasks.add_task(send_welcome_email, new_user.email, new_user.full_name, new_user.role)
 
+    if new_user.role == "COS Employee" and new_user.contract_start_date and new_user.contract_end_date:
+        db.add(
+            models.Notification(
+                user_id=new_user.id,
+                title="Official Contract Term Assigned",
+                message=(
+                    f"Your Contract of Service period ({new_user.contract_start_date} to "
+                    f"{new_user.contract_end_date}) has been set by HRMO."
+                ),
+                category="contract_assigned",
+                is_read=False,
+                action_view="contract_status",
+            )
+        )
+        db.commit()
+        if new_user.email:
+            background_tasks.add_task(
+                send_contract_assigned_email,
+                new_user.email,
+                new_user.full_name,
+                str(new_user.contract_start_date),
+                str(new_user.contract_end_date),
+                current_user.full_name,
+            )
+
     return new_user
 
 
@@ -299,6 +324,7 @@ def update_user_contact(
 def admin_update_user(
     user_id: int,
     payload: schemas.UserAdminUpdate,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: models.UserAccount = Depends(get_current_user),
 ):
@@ -309,6 +335,8 @@ def admin_update_user(
     user = db.query(models.UserAccount).filter(models.UserAccount.id == user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found.")
+
+    had_contract_before = bool(user.contract_start_date and user.contract_end_date)
 
     target_role = payload.role if payload.role is not None else user.role
     target_dept_id = payload.department_id if payload.department_id is not None else user.department_id
@@ -364,6 +392,36 @@ def admin_update_user(
 
     db.commit()
     db.refresh(user)
+
+    if (
+        not had_contract_before
+        and user.role == "COS Employee"
+        and user.contract_start_date
+        and user.contract_end_date
+    ):
+        db.add(
+            models.Notification(
+                user_id=user.id,
+                title="Official Contract Term Assigned",
+                message=(
+                    f"HRMO assigned your Contract of Service dates: "
+                    f"{user.contract_start_date} to {user.contract_end_date}."
+                ),
+                category="contract_assigned",
+                is_read=False,
+                action_view="contract_status",
+            )
+        )
+        db.commit()
+        if user.email:
+            background_tasks.add_task(
+                send_contract_assigned_email,
+                user.email,
+                user.full_name,
+                str(user.contract_start_date),
+                str(user.contract_end_date),
+                current_user.full_name,
+            )
 
     log_audit(
         db=db,

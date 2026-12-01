@@ -150,6 +150,30 @@ export function formatReadableDate(isoDate) {
   });
 }
 
+export function splitEmergencyContact(combined = '') {
+  const raw = String(combined || '').trim();
+  if (!raw) return { person: '', phone: '' };
+  const sepMatch = raw.match(/^(.+?)\s*(?:-|\||\/)\s*(\+?[\d\s()-]{6,})$/);
+  if (sepMatch) {
+    return { person: sepMatch[1].trim(), phone: sepMatch[2].trim() };
+  }
+  const trailingDigits = raw.match(/^(.*?)\s+(\+?\d[\d\s()-]{6,})$/);
+  if (trailingDigits && trailingDigits[1].trim()) {
+    return { person: trailingDigits[1].trim(), phone: trailingDigits[2].trim() };
+  }
+  if (/^\+?[\d\s()-]{6,}$/.test(raw)) {
+    return { person: '', phone: raw };
+  }
+  return { person: raw, phone: '' };
+}
+
+export function combineEmergencyContact(person = '', phone = '') {
+  const cleanPerson = String(person || '').trim();
+  const cleanPhone = String(phone || '').trim();
+  if (cleanPerson && cleanPhone) return `${cleanPerson} - ${cleanPhone}`;
+  return cleanPerson || cleanPhone;
+}
+
 export function generateTemporaryPassword(length = 12) {
   const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
   const lower = 'abcdefghijkmnpqrstuvwxyz';

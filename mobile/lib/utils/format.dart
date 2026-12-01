@@ -129,3 +129,27 @@ String normalizeMiddleInitial(String value) {
   if (cleaned.length == 1 && _letterRe.hasMatch(cleaned)) return cleaned.toUpperCase();
   return normalizePersonName(cleaned);
 }
+
+({String person, String phone}) splitEmergencyContact(String combined) {
+  final raw = combined.trim();
+  if (raw.isEmpty) return (person: '', phone: '');
+  final sep = RegExp(r'^(.+?)\s*(?:-|\||\/)\s*(\+?[\d\s()-]{6,})$').firstMatch(raw);
+  if (sep != null) {
+    return (person: sep.group(1)!.trim(), phone: sep.group(2)!.trim());
+  }
+  final trailing = RegExp(r'^(.*?)\s+(\+?\d[\d\s()-]{6,})$').firstMatch(raw);
+  if (trailing != null && trailing.group(1)!.trim().isNotEmpty) {
+    return (person: trailing.group(1)!.trim(), phone: trailing.group(2)!.trim());
+  }
+  if (RegExp(r'^\+?[\d\s()-]{6,}$').hasMatch(raw)) {
+    return (person: '', phone: raw);
+  }
+  return (person: raw, phone: '');
+}
+
+String combineEmergencyContact(String person, String phone) {
+  final p = person.trim();
+  final numStr = phone.trim();
+  if (p.isNotEmpty && numStr.isNotEmpty) return '$p - $numStr';
+  return p.isNotEmpty ? p : numStr;
+}

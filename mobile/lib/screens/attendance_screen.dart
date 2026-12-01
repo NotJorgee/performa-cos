@@ -570,20 +570,24 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                 border: Border.all(color: AppColors.line)),
             child: Column(children: [
               Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                timeBlock('FIRST DETECTED', '${t?['time_in'] ?? '—'}', [
+                timeBlock('ARRIVED', '${t?['time_in'] ?? '—'}', [
                   if (((t?['minutes_late'] as num?) ?? 0) > 0)
                     note('After grace (+${t?['minutes_late']} min)', AppColors.amber700),
                 ]),
                 const SizedBox(width: 12),
-                timeBlock('LAST SIGNAL', '${t?['last_seen_at'] ?? t?['time_out'] ?? '—'}', [
-                  if (t?['has_timed_out'] == true)
-                    note('Ended at ${t?['time_out']}', AppColors.ink500),
-                  if (((t?['overtime_hours'] as num?) ?? 0) > 0)
-                    note(
-                      'Make-Up: ${t?['overtime_hours']} hr(s)${((t?['makeup_credited_hours'] as num?) ?? 0) > 0 ? ' (+${t?['makeup_credited_hours']}h @ ${t?['makeup_rate'] ?? 1}x)' : ''}',
-                      AppColors.green600,
-                    ),
-                ]),
+                timeBlock(
+                  t?['has_timed_out'] == true ? 'LEFT' : 'LAST SIGNAL',
+                  t?['has_timed_out'] == true ? '${t?['time_out'] ?? '—'}' : '${t?['last_seen_at'] ?? '—'}',
+                  [
+                    if (t?['has_timed_out'] == true)
+                      note('Left EVSU campus', AppColors.ink500),
+                    if (((t?['overtime_hours'] as num?) ?? 0) > 0)
+                      note(
+                        'Make-Up: ${t?['overtime_hours']} hr(s)${((t?['makeup_credited_hours'] as num?) ?? 0) > 0 ? ' (+${t?['makeup_credited_hours']}h @ ${t?['makeup_rate'] ?? 1}x)' : ''}',
+                        AppColors.green600,
+                      ),
+                  ],
+                ),
               ]),
               const Divider(height: 24),
               Row(children: [

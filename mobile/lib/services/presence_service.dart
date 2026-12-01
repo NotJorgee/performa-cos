@@ -18,6 +18,20 @@ const _kLastPingIsoKey = 'presence_last_ping_iso_v1';
 const _kMakeupDateKey = 'presence_makeup_date_v1';
 const _kHolidaySuspendedDateKey = 'presence_holiday_suspended_date_v1';
 const _kContractInactiveKey = 'presence_contract_inactive_v1';
+const _kLastNotifSignatureKey = 'presence_last_notif_sig_v1';
+
+Future<void> _setForegroundNoticeIfChanged(
+  ServiceInstance service,
+  SharedPreferences prefs, {
+  required String title,
+  required String content,
+}) async {
+  if (service is! AndroidServiceInstance || !await service.isForegroundService()) return;
+  final sig = '$title|$content';
+  if (prefs.getString(_kLastNotifSignatureKey) == sig) return;
+  await prefs.setString(_kLastNotifSignatureKey, sig);
+  await service.setForegroundNotificationInfo(title: title, content: content);
+}
 
 const int monitorStartHourPht = 6;
 const int monitorEndHourPht = 18;
@@ -157,14 +171,14 @@ Future<void> _executeBackgroundCheck(ServiceInstance service) async {
     if (prevState == 'on_campus') {
       await prefs.setString(_kLastStateKey, 'off_campus');
     }
-    if (service is AndroidServiceInstance && await service.isForegroundService()) {
-      await service.setForegroundNotificationInfo(
-        title: 'Performa-COS Presence Monitor',
-        content: contractInactive
-            ? 'Paused — inactive COS contract term'
-            : 'Paused outside duty hours (Mon–Fri 6:00 AM – 6:00 PM PHT)',
-      );
-    }
+    await _setForegroundNoticeIfChanged(
+      service,
+      prefs,
+      title: 'Performa-COS Presence Monitor',
+      content: contractInactive
+          ? 'Off duty — inactive COS contract term'
+          : 'Off duty — paused until next workday',
+    );
     return;
   }
 
@@ -173,14 +187,14 @@ Future<void> _executeBackgroundCheck(ServiceInstance service) async {
   if (!locationOn ||
       perm == LocationPermission.denied ||
       perm == LocationPermission.deniedForever) {
-    if (service is AndroidServiceInstance && await service.isForegroundService()) {
-      await service.setForegroundNotificationInfo(
-        title: 'Performa-COS Presence Monitor',
-        content: !locationOn
-            ? 'Turn on device GPS so campus presence can be verified'
-            : 'Grant Always Allow location permission inside the app',
-      );
-    }
+    await _setForegroundNoticeIfChanged(
+      service,
+      prefs,
+      title: 'Performa-COS Presence Monitor',
+      content: !locationOn
+          ? 'Turn on device GPS so campus presence can be verified'
+          : 'Grant Always Allow location permission inside the app',
+    );
     return;
   }
 
@@ -225,20 +239,22 @@ Future<void> _executeBackgroundCheck(ServiceInstance service) async {
     }
   }
 
-  if (service is AndroidServiceInstance && await service.isForegroundService()) {
-    final siteLabel = geo.verifiedCampus?.name ?? 'EVSU Campus';
-    await service.setForegroundNotificationInfo(
-      title: 'Performa-COS Presence Monitor Active',
-      content: geo.isValid
-          ? 'On Campus ($siteLabel) · Auto check every 5m'
-          : 'Off Campus · RA 10173 Privacy Guard Active',
-    );
-  }
+  final siteLabel = geo.verifiedCampus?.name ?? 'EVSU Campus';
+  await _setForegroundNoticeIfChanged(
+    service,
+    prefs,
+    title: 'Performa-COS Presence Monitor Active',
+    content: geo.isValid
+        ? 'On Campus ($siteLabel)'
+        : 'Off Campus · RA 10173 Privacy Guard Active',
+  );
 }
 
 @pragma('vm:entry-point')
 Future<void> onPresenceServiceStart(ServiceInstance service) async {
   DartPluginRegistrant.ensureInitialized();
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.remove(_kLastNotifSignatureKey);
 
   Timer? periodic;
   bool checking = false;

@@ -129,8 +129,8 @@ export default function HistoricalAttendanceRoster({
           'Personnel Name',
           'Department',
           'Shift Schedule',
-          'Time In',
-          'Time Out',
+          'Arrived',
+          'Left',
           'Presence Status',
           'Campus Site',
           'DAR Accomplishment',
@@ -412,8 +412,8 @@ export default function HistoricalAttendanceRoster({
               <tr>
                 <th>Employee Name</th>
                 {isHR && <th>Department</th>}
-                <th>Time In</th>
-                <th>Time Out</th>
+                <th>Arrived</th>
+                <th>Left</th>
                 <th>Presence Status</th>
                 <th>Campus Site</th>
                 <th>DAR Accomplishment</th>
@@ -468,7 +468,7 @@ export default function HistoricalAttendanceRoster({
                               geofenceSite: sub.geofence_site,
                             })
                           }
-                          title="Click to view Time In GPS location on map"
+                          title="Click to view Arrival GPS location on map"
                           style={{
                             background: 'none',
                             border: 'none',
@@ -513,7 +513,7 @@ export default function HistoricalAttendanceRoster({
                               geofenceSite: sub.geofence_site,
                             })
                           }
-                          title="Click to view Time Out GPS location on map"
+                          title="Click to view Departure GPS location on map"
                           style={{
                             background: 'none',
                             border: 'none',

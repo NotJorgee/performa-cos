@@ -539,7 +539,7 @@ export default function TokenizedSignUp({
                     <Calendar
                       size={15}
                       color="var(--ink-400)"
-                      style={{ position: 'absolute', left: '11px', top: '50%', transform: 'translateY(-50%)' }}
+                      style={{ position: 'absolute', left: '11px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
                     />
                   </div>
                   <span style={{ fontSize: '10.5px', color: 'var(--ink-500)', marginTop: '2px', display: 'block' }}>
@@ -820,7 +820,7 @@ export default function TokenizedSignUp({
                     <Calendar
                       size={15}
                       color="var(--ink-400)"
-                      style={{ position: 'absolute', left: '11px', top: '50%', transform: 'translateY(-50%)' }}
+                      style={{ position: 'absolute', left: '11px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
                     />
                   </div>
                   <span style={{ fontSize: '10.5px', color: 'var(--ink-500)', marginTop: '2px', display: 'block' }}>

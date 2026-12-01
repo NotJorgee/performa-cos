@@ -68,7 +68,7 @@ class _AttendanceLogsScreenState extends State<AttendanceLogsScreen> {
       showToast(context, 'No attendance records available for export.', error: true);
       return;
     }
-    const headers = ['Date', 'Day', 'Time In', 'Credited Time In', 'Time Out', 'Status', 'Shift', 'Campus Site', 'DAR Tasks'];
+    const headers = ['Date', 'Day', 'Arrived', 'Credited Arrival', 'Left', 'Status', 'Shift', 'Campus Site', 'DAR Tasks'];
     String cell(dynamic v) => '"${(v ?? '').toString().replaceAll('"', '""')}"';
     final rows = _records.map((r) => [
           r['date'],
@@ -240,12 +240,12 @@ class _RecordTile extends StatelessWidget {
         ]),
         const SizedBox(height: 8),
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          col('First Detected', '${r['time_in'] ?? '—'}', [
+          col('Arrived', '${r['time_in'] ?? '—'}', [
             if (late > 0)
               Text('+${late}m late',
                   style: const TextStyle(fontSize: 11, color: AppColors.amber700, fontWeight: FontWeight.w600)),
           ]),
-          col('Last Seen', '${r['time_out'] ?? '—'}'),
+          col('Left', '${r['time_out'] ?? '—'}'),
           col('DAR Tasks', na ? '—' : (tasks > 0 ? '$tasks logged' : 'No tasks')),
         ]),
         if ((r['geofence_site'] ?? '').toString().isNotEmpty && r['geofence_site'] != '—') ...[

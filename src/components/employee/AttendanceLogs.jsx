@@ -77,7 +77,7 @@ export default function AttendanceLogs({ currentUser, employeeId = null, employe
     setToast({ type: 'info', message: 'Generating Excel attendance logs...' });
     setTimeout(() => {
       try {
-        const headers = ['Date', 'Day', 'Time In', 'Credited Time In', 'Time Out', 'Status', 'Shift', 'Campus Site', 'DAR Tasks'];
+        const headers = ['Date', 'Day', 'Arrived', 'Credited Arrival', 'Left', 'Status', 'Shift', 'Campus Site', 'DAR Tasks'];
         const rows = dtrPacket.records.map((r) => [
           r.date || '',
           r.day_of_week || '',
@@ -263,8 +263,8 @@ export default function AttendanceLogs({ currentUser, employeeId = null, employe
               <tr>
                 <th>Date</th>
                 <th>Day</th>
-                <th>Time In</th>
-                <th>Time Out</th>
+                <th>Arrived</th>
+                <th>Left</th>
                 <th>Attendance Status</th>
                 <th>Campus Site</th>
                 <th>DAR Tasks Completed</th>

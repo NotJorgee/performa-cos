@@ -440,3 +440,43 @@ def send_new_registration_hr_notice_email(
         subject=f"PerformaCOS Action Required - New {new_user_role} Registered: {new_user_name}",
         html=html,
     )
+
+
+def send_contract_assigned_email(
+    to: str,
+    emp_name: str,
+    start_date: str,
+    end_date: str,
+    assigned_by: str = "HR Personnel",
+) -> bool:
+    """Dispatches an institutional email when HR assigns a COS employee's contract term for the first time."""
+    portal_url = f"{settings.frontend_base_url}/"
+    html = f"""
+    <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;max-width:520px;margin:auto;padding:32px 24px;border:1px solid #e2e8f0;border-radius:12px;background:#ffffff;color:#1e293b;">
+      <div style="text-align:center;margin-bottom:24px;">
+        <h2 style="color:#7a1128;margin:0 0 4px;font-size:22px;font-weight:800;letter-spacing:-0.5px;">PerformaCOS</h2>
+        <p style="color:#64748b;font-size:12px;margin:0;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;">Eastern Visayas State University</p>
+      </div>
+      <h3 style="color:#0f172a;margin:0 0 12px;font-size:16px;font-weight:700;">Contract of Service Dates Assigned</h3>
+      <p style="font-size:14px;line-height:1.6;color:#334155;">
+        Dear <strong>{emp_name}</strong>,
+      </p>
+      <p style="font-size:14px;line-height:1.6;color:#334155;">
+        Your official Contract of Service (COS) period has been configured in PerformaCOS by <strong>{assigned_by}</strong>. Your attendance verification, daily accomplishment reporting, and evaluation cycle are now active.
+      </p>
+      <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:14px 16px;margin:16px 0;font-size:13px;line-height:1.7;color:#1e293b;">
+        <div><strong>Contract Start Date:</strong> {start_date}</div>
+        <div><strong>Contract End Date:</strong> {end_date}</div>
+      </div>
+      <div style="text-align:center;margin:24px 0;">
+        <a href="{portal_url}" style="display:inline-block;background-color:#7a1128;color:#ffffff;text-decoration:none;padding:12px 26px;border-radius:8px;font-weight:700;font-size:14px;">Open PerformaCOS</a>
+      </div>
+      <hr style="border:none;border-top:1px solid #e2e8f0;margin:24px 0 16px;">
+      <p style="color:#94a3b8;font-size:11px;margin:0;text-align:center;">EVSU Ormoc Campus - PerformaCOS System</p>
+    </div>
+    """
+    return _dispatch_email(
+        to=to,
+        subject=f"PerformaCOS Notice - Contract Term Assigned ({start_date} to {end_date})",
+        html=html,
+    )

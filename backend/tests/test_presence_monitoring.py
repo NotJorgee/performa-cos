@@ -2,15 +2,16 @@ import datetime
 import unittest
 from unittest.mock import patch
 
+from fastapi import BackgroundTasks
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.database import Base
-from app import models
+from app import models, schemas
 from app.auth import assemble_full_name, normalize_existing_user_names, normalize_person_name
 from app.main import get_mobile_app_version
-from app.routers import attendance
+from app.routers import attendance, users
 from app.scheduler import finalize_daily_campus_presence
 
 
@@ -196,10 +197,66 @@ class PresenceMonitoringTests(unittest.TestCase):
 
     def test_mobile_version_endpoint_fields(self):
         res = get_mobile_app_version()
-        self.assertEqual(res["latest_version"], "1.1.2")
-        self.assertEqual(res["latest_build"], 8)
+        self.assertEqual(res["latest_version"], "1.1.3")
+        self.assertEqual(res["latest_build"], 9)
         self.assertTrue(res["apk_url"].endswith("/downloads/PerformaCOS.apk"))
         self.assertNotIn("localhost", res["apk_url"])
+
+    def test_maintenance_lunch_break_and_first_time_contract_notification(self):
+        maint_shift = attendance.get_user_shift_schedule(self.emp_ana, self.db)
+        admin_shift = attendance.get_user_shift_schedule(self.emp_zara, self.db)
+        self.assertEqual(maint_shift["lunch_break"], "11:00 AM - 1:00 PM (2 hrs)")
+        self.assertEqual(maint_shift["lunch_hours"], 2.0)
+        self.assertEqual(maint_shift["net_hours"], 8.0)
+        self.assertEqual(admin_shift["lunch_break"], "12:00 PM - 1:00 PM (1 hr)")
+        self.assertEqual(admin_shift["lunch_hours"], 1.0)
+
+        new_emp = models.UserAccount(
+            employee_id_number="COS-099",
+            full_name="Pending Contract Staff",
+            email="pending@evsu.edu.ph",
+            password_hash="x",
+            role="COS Employee",
+            department_id=1,
+            is_active=True,
+        )
+        self.db.add(new_emp)
+        self.db.commit()
+        self.db.refresh(new_emp)
+
+        bg = BackgroundTasks()
+        with patch.object(users, "log_audit"):
+            users.admin_update_user(
+                user_id=new_emp.id,
+                payload=schemas.UserAdminUpdate(
+                    contract_start_date=datetime.date(2026, 12, 1),
+                    contract_end_date=datetime.date(2027, 5, 31),
+                ),
+                background_tasks=bg,
+                db=self.db,
+                current_user=self.hr_user,
+            )
+
+        notifs = self.db.query(models.Notification).filter_by(user_id=new_emp.id, category="contract_assigned").all()
+        self.assertEqual(len(notifs), 1)
+        self.assertEqual(len(bg.tasks), 1)
+
+        # Updating an already-assigned contract later does not duplicate the first-time notice
+        bg2 = BackgroundTasks()
+        with patch.object(users, "log_audit"):
+            users.admin_update_user(
+                user_id=new_emp.id,
+                payload=schemas.UserAdminUpdate(
+                    contract_start_date=datetime.date(2026, 12, 2),
+                    contract_end_date=datetime.date(2027, 6, 1),
+                ),
+                background_tasks=bg2,
+                db=self.db,
+                current_user=self.hr_user,
+            )
+        notifs_after = self.db.query(models.Notification).filter_by(user_id=new_emp.id, category="contract_assigned").all()
+        self.assertEqual(len(notifs_after), 1)
+        self.assertEqual(len(bg2.tasks), 0)
 
     def test_name_normalization_handles_google_autofill_caps_and_backfill(self):
         self.assertEqual(normalize_person_name("JOHN PAUL T. BOBES"), "John Paul T. Bobes")

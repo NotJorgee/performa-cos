@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { UserCheck, Briefcase, Phone, MapPin, AlertCircle, X, ShieldAlert } from 'lucide-react';
 import api from '../../services/api';
+import { splitEmergencyContact, combineEmergencyContact } from '../../utils/onboardingHelpers';
 
 export default function CompleteProfileModal({
   currentUser,
@@ -13,13 +14,15 @@ export default function CompleteProfileModal({
   const currentJob = currentUser?.jobTitle || currentUser?.job_title || currentUser?.position || '';
   const currentPhone = currentUser?.contactNumber || currentUser?.contact_number || '';
   const currentEmergency = currentUser?.emergencyContact || currentUser?.emergency_contact || '';
+  const parsedEmergency = splitEmergencyContact(currentEmergency);
   const currentOffice = currentUser?.officeLocation || currentUser?.office_location || '';
 
   const [jobTitle, setJobTitle] = useState(
     currentJob === 'COS Staff' || currentJob === 'COS Employee' ? '' : currentJob
   );
   const [contactNumber, setContactNumber] = useState(currentPhone);
-  const [emergencyContact, setEmergencyContact] = useState(currentEmergency);
+  const [emergencyPerson, setEmergencyPerson] = useState(parsedEmergency.person);
+  const [emergencyPhone, setEmergencyPhone] = useState(parsedEmergency.phone);
   const [officeLocation, setOfficeLocation] = useState(currentOffice);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -31,7 +34,9 @@ export default function CompleteProfileModal({
 
     const cleanJob = jobTitle.trim();
     const cleanPhone = contactNumber.trim();
-    const cleanEmergency = emergencyContact.trim();
+    const cleanEmergencyPerson = emergencyPerson.trim();
+    const cleanEmergencyPhone = emergencyPhone.trim();
+    const cleanEmergency = combineEmergencyContact(cleanEmergencyPerson, cleanEmergencyPhone);
     const cleanOffice = officeLocation.trim();
 
     if (!cleanJob) {
@@ -44,8 +49,13 @@ export default function CompleteProfileModal({
       return;
     }
 
-    if (!cleanEmergency) {
-      setErrorMessage('Please enter your emergency contact person and phone number.');
+    if (!cleanEmergencyPerson) {
+      setErrorMessage('Please enter your emergency contact person name.');
+      return;
+    }
+
+    if (!cleanEmergencyPhone) {
+      setErrorMessage('Please enter your emergency contact phone number.');
       return;
     }
 
@@ -239,31 +249,56 @@ export default function CompleteProfileModal({
             </span>
           </div>
 
-          {/* Emergency Contact */}
-          <div className="form-group" style={{ margin: 0 }}>
-            <label style={{ fontSize: '12.5px', fontWeight: 700, display: 'block', marginBottom: '6px', color: 'var(--ink-800)' }}>
-              Emergency Contact Person &amp; Phone <span style={{ color: 'var(--red-600)' }}>*</span>
-            </label>
-            <div style={{ position: 'relative' }}>
-              <input
-                type="text"
-                required
-                value={emergencyContact}
-                onChange={(e) => setEmergencyContact(e.target.value)}
-                placeholder="e.g. Juan Dela Cruz (Spouse) - 0123 456 7890"
-                className="form-control"
-                style={{ width: '100%', paddingLeft: '36px', height: '42px', fontSize: '14px' }}
-              />
-              <ShieldAlert
-                size={16}
-                color="var(--ink-400)"
-                style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)' }}
-              />
+          {/* Emergency Contact (Split Person & Phone) */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '12px' }}>
+            <div className="form-group" style={{ margin: 0 }}>
+              <label style={{ fontSize: '12.5px', fontWeight: 700, display: 'block', marginBottom: '6px', color: 'var(--ink-800)' }}>
+                Emergency Contact Person <span style={{ color: 'var(--red-600)' }}>*</span>
+              </label>
+              <div style={{ position: 'relative' }}>
+                <input
+                  type="text"
+                  required
+                  value={emergencyPerson}
+                  onChange={(e) => setEmergencyPerson(e.target.value)}
+                  placeholder="e.g. Juan Dela Cruz (Spouse)"
+                  className="form-control"
+                  style={{ width: '100%', paddingLeft: '36px', height: '42px', fontSize: '14px' }}
+                />
+                <ShieldAlert
+                  size={16}
+                  color="var(--ink-400)"
+                  style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
+                />
+              </div>
             </div>
-            <span style={{ fontSize: '11px', color: 'var(--ink-500)', marginTop: '4px', display: 'block' }}>
-              Primary contact person in case of campus emergencies.
-            </span>
+
+            <div className="form-group" style={{ margin: 0 }}>
+              <label style={{ fontSize: '12.5px', fontWeight: 700, display: 'block', marginBottom: '6px', color: 'var(--ink-800)' }}>
+                Emergency Contact Number <span style={{ color: 'var(--red-600)' }}>*</span>
+              </label>
+              <div style={{ position: 'relative' }}>
+                <input
+                  type="tel"
+                  required
+                  autoComplete="tel"
+                  value={emergencyPhone}
+                  onChange={(e) => setEmergencyPhone(e.target.value)}
+                  placeholder="e.g. 0917 123 4567"
+                  className="form-control"
+                  style={{ width: '100%', paddingLeft: '36px', height: '42px', fontSize: '14px' }}
+                />
+                <Phone
+                  size={16}
+                  color="var(--ink-400)"
+                  style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
+                />
+              </div>
+            </div>
           </div>
+          <span style={{ fontSize: '11px', color: 'var(--ink-500)', marginTop: '-10px', display: 'block' }}>
+            Primary contact person and phone number in case of campus emergencies.
+          </span>
 
           {/* Office Station / Desk Location */}
           <div className="form-group" style={{ margin: 0 }}>

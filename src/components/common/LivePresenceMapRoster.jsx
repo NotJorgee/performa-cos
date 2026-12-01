@@ -254,30 +254,34 @@ export default function LivePresenceMapRoster({
     onCampusMarkers.forEach((emp) => {
       const color = getMarkerColor(emp);
       const isSelected = emp.id === selectedEmpId;
+      const isStale = Boolean(emp.signal_stale);
       const initials = escapeHtml(getInitials(emp.name));
+      const pinSize = isSelected ? 28 : 22;
+      const pinHalf = Math.round(pinSize / 2);
 
       const icon = L.divIcon({
         className: 'performa-presence-pin',
         html: `
           <div style="
-            width:${isSelected ? 36 : 30}px;
-            height:${isSelected ? 36 : 30}px;
+            width:${pinSize}px;
+            height:${pinSize}px;
             border-radius:999px;
             background:${color};
             color:#ffffff;
-            border:${isSelected ? '3px solid #0f172a' : '2px solid #ffffff'};
-            box-shadow:0 3px 10px rgba(15,23,42,0.32);
+            opacity:${isStale ? (isSelected ? 0.72 : 0.45) : 1};
+            border:${isSelected ? '2.5px solid #0f172a' : isStale ? '2px dashed #ffffff' : '1.5px solid #ffffff'};
+            box-shadow:${isStale ? '0 1px 4px rgba(15,23,42,0.18)' : '0 2px 7px rgba(15,23,42,0.28)'};
             display:flex;
             align-items:center;
             justify-content:center;
-            font-size:11px;
+            font-size:${isSelected ? 10.5 : 9}px;
             font-weight:800;
-            letter-spacing:0.02em;
+            letter-spacing:0.01em;
           ">${initials}</div>
         `,
-        iconSize: [isSelected ? 36 : 30, isSelected ? 36 : 30],
-        iconAnchor: [isSelected ? 18 : 15, isSelected ? 18 : 15],
-        popupAnchor: [0, -16],
+        iconSize: [pinSize, pinSize],
+        iconAnchor: [pinHalf, pinHalf],
+        popupAnchor: [0, -pinHalf - 2],
       });
 
       const accMeters = Math.min(Math.max(Number(emp.last_accuracy) || 25, 12), 150);
@@ -285,13 +289,14 @@ export default function LivePresenceMapRoster({
         radius: accMeters,
         color,
         weight: 1,
-        opacity: 0.35,
+        opacity: isStale ? 0.18 : 0.32,
+        dashArray: isStale ? '4 4' : null,
         fillColor: color,
-        fillOpacity: 0.12,
+        fillOpacity: isStale ? 0.06 : 0.12,
       }).addTo(layer);
 
-      const staleLine = emp.signal_stale
-        ? `<div style="margin-top:4px;color:#b45309;font-weight:700;font-size:11px;">Lost Signal (&gt;20 mins since ping)</div>`
+      const staleLine = isStale
+        ? `<div style="margin-top:4px;color:#b45309;font-weight:700;font-size:11px;">Lost Signal (&gt;20 mins since ping) &bull; Last Known Location</div>`
         : '';
 
       const popupHtml = `
@@ -300,8 +305,8 @@ export default function LivePresenceMapRoster({
           <div style="font-size:11.5px;color:#64748b;margin-bottom:6px;">${escapeHtml(emp.department)} &bull; ${escapeHtml(emp.job_title)}</div>
           <div style="font-size:12px;"><strong>Status:</strong> ${escapeHtml(emp.status)}</div>
           <div style="font-size:12px;"><strong>Campus Site:</strong> ${escapeHtml(emp.geofence_site)}</div>
-          <div style="font-size:12px;"><strong>First Detected:</strong> ${escapeHtml(emp.time_in)}</div>
-          <div style="font-size:12px;"><strong>Last Signal:</strong> ${escapeHtml(emp.last_seen_at)}</div>
+          <div style="font-size:12px;"><strong>Arrived:</strong> ${escapeHtml(emp.time_in)}</div>
+          <div style="font-size:12px;"><strong>${emp.time_out && emp.time_out !== '—' ? 'Left' : 'Last Signal'}:</strong> ${escapeHtml(emp.time_out && emp.time_out !== '—' ? emp.time_out : emp.last_seen_at)}</div>
           ${staleLine}
         </div>
       `;
@@ -637,10 +642,11 @@ export default function LivePresenceMapRoster({
                       <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                           <Clock size={12} color="#64748b" />
-                          First: <strong>{emp.time_in || '—'}</strong>
+                          Arrived: <strong>{emp.time_in || '—'}</strong>
                         </span>
                         <span>
-                          Last Ping: <strong>{emp.last_seen_at || '—'}</strong>
+                          {emp.time_out && emp.time_out !== '—' ? 'Left:' : 'Last Ping:'}{' '}
+                          <strong>{emp.time_out && emp.time_out !== '—' ? emp.time_out : (emp.last_seen_at || '—')}</strong>
                         </span>
                         {emp.geofence_site && emp.geofence_site !== '—' && (
                           <span style={{ color: '#0f172a', fontWeight: 600 }}>{emp.geofence_site}</span>

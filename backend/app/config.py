@@ -7,10 +7,10 @@ from typing import List, Union
 
 class Settings(BaseSettings):
     APP_NAME: str = "PerformaCOS Backend API"
-    APP_VERSION: str = "1.1.2"
-    MOBILE_LATEST_VERSION: str = "1.1.2"
-    MOBILE_LATEST_BUILD: int = 8
-    MOBILE_RELEASE_NOTES: str = "Fixed direct APK self-installer hang using Android PackageInstaller sessions, auto-resume after permission grant, and normalized signup names."
+    APP_VERSION: str = "1.1.3"
+    MOBILE_LATEST_VERSION: str = "1.1.3"
+    MOBILE_LATEST_BUILD: int = 9
+    MOBILE_RELEASE_NOTES: str = "Split emergency contacts, Arrived/Left labels, faded Lost Signal map markers, contract assignment emails, and silent overnight status."
     MOBILE_APK_URL: str = ""
     DEBUG: bool = True
     SQL_ECHO: bool = False

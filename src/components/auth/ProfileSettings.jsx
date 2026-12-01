@@ -28,6 +28,7 @@ import api from '../../services/api';
 import Toast from '../common/Toast';
 import ConfirmModal from '../common/ConfirmModal';
 import AvatarCropModal from './AvatarCropModal';
+import { splitEmergencyContact, combineEmergencyContact } from '../../utils/onboardingHelpers';
 
 export default function ProfileSettings({
   currentUser = {
@@ -57,7 +58,9 @@ export default function ProfileSettings({
   // Editable Contact State (Authentic user data - zero mock defaults)
   const [contactNumber, setContactNumber] = useState(currentUser.contactNumber || '');
   const [alternateEmail, setAlternateEmail] = useState(currentUser.alternateEmail || '');
-  const [emergencyContact, setEmergencyContact] = useState(currentUser.emergencyContact || '');
+  const initialEmergency = splitEmergencyContact(currentUser.emergencyContact || '');
+  const [emergencyPerson, setEmergencyPerson] = useState(initialEmergency.person);
+  const [emergencyPhone, setEmergencyPhone] = useState(initialEmergency.phone);
   const [officeLocation, setOfficeLocation] = useState(currentUser.officeLocation || '');
 
   // Synchronize authentic saved contact info from backend API on mount
@@ -69,7 +72,11 @@ export default function ProfileSettings({
         if (isMounted && me) {
           if (me.contactNumber !== undefined) setContactNumber(me.contactNumber || '');
           if (me.alternateEmail !== undefined) setAlternateEmail(me.alternateEmail || '');
-          if (me.emergencyContact !== undefined) setEmergencyContact(me.emergencyContact || '');
+          if (me.emergencyContact !== undefined) {
+            const parsed = splitEmergencyContact(me.emergencyContact || '');
+            setEmergencyPerson(parsed.person);
+            setEmergencyPhone(parsed.phone);
+          }
           if (me.officeLocation !== undefined) setOfficeLocation(me.officeLocation || '');
           if (me.avatarUrl) setAvatarPreview(me.avatarUrl);
         }
@@ -220,6 +227,7 @@ export default function ProfileSettings({
         }
       }
 
+      const emergencyContact = combineEmergencyContact(emergencyPerson, emergencyPhone);
       if (currentUser?.id) {
         await api.users.updateContact(currentUser.id, {
           contact_number: contactNumber,
@@ -364,6 +372,7 @@ export default function ProfileSettings({
         }
       }
 
+      const emergencyContact = combineEmergencyContact(emergencyPerson, emergencyPhone);
       const targetUserId = currentUser?.id || api?.auth?.getCurrentUser()?.id;
       if (targetUserId) {
         try {
@@ -753,21 +762,37 @@ export default function ProfileSettings({
                 </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '14px', marginBottom: '18px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px', marginBottom: '14px' }}>
                 <div className="form-group" style={{ margin: 0 }}>
                   <label style={{ fontSize: '11.5px', fontWeight: 700, textTransform: 'uppercase' }}>
-                    Emergency Contact Person &amp; Phone
+                    Emergency Contact Person
                   </label>
                   <input
                     className="form-control"
                     type="text"
                     style={{ fontSize: '13.5px' }}
-                    placeholder="Enter emergency contact person & phone"
-                    value={emergencyContact}
-                    onChange={(e) => setEmergencyContact(e.target.value)}
+                    placeholder="e.g. Juan Dela Cruz (Spouse)"
+                    value={emergencyPerson}
+                    onChange={(e) => setEmergencyPerson(e.target.value)}
                   />
                 </div>
 
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label style={{ fontSize: '11.5px', fontWeight: 700, textTransform: 'uppercase' }}>
+                    Emergency Contact Number
+                  </label>
+                  <input
+                    className="form-control"
+                    type="tel"
+                    style={{ fontSize: '13.5px' }}
+                    placeholder="e.g. 0917 123 4567"
+                    value={emergencyPhone}
+                    onChange={(e) => setEmergencyPhone(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div style={{ marginBottom: '18px' }}>
                 <div className="form-group" style={{ margin: 0 }}>
                   <label style={{ fontSize: '11.5px', fontWeight: 700, textTransform: 'uppercase' }}>
                     Office Station / Room Location
