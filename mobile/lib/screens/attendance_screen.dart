@@ -16,9 +16,10 @@ import '../widgets/location_warning_banner.dart';
 import '../widgets/predictive_text_field.dart';
 
 const leaveTypes = [
-  ('Make-Up Duty', 'Make-Up Duty (Earn / Bank Hours)'),
-  ('Use Banked Hours', 'Use Banked Hours (Make-Up Offset)'),
-  ('Official Business (OB)', 'Official Business (OB) — Off Campus'),
+  ('Sick Leave', 'Sick Leave'),
+  ('Vacation Leave', 'Vacation Leave'),
+  ('Emergency Leave', 'Emergency Leave'),
+  ('Official Business (OB)', 'Official Business (OB)'),
 ];
 
 /// Daily attendance (DTR clock-in / clock-out) and leave filing
@@ -44,10 +45,6 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   String _leaveType = leaveTypes.first.$1;
   DateTime? _start;
   DateTime? _end;
-  int _makeupHours = 8;
-  int _offsetBlockHours = 8;
-  Map<String, dynamic>? _makeupBalance;
-  Map<String, dynamic>? _selectedDateHoliday;
   final _reason = TextEditingController();
   bool _submittingLeave = false;
   bool _initialized = false;
@@ -55,24 +52,18 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   StreamSubscription<Map<String, dynamic>?>? _presenceSub;
   AppLifecycleListener? _lifecycle;
 
-  bool get _isWeekendMakeup => _start != null && (_start!.weekday == DateTime.saturday || _start!.weekday == DateTime.sunday);
-  bool get _isNonWorkingMakeup => _isWeekendMakeup || (_selectedDateHoliday?['is_work_suspended'] == true);
-
-  int _countOffsetWorkdays(DateTime? s, DateTime? e) {
+  int _countWorkingDays(DateTime? s, DateTime? e) {
     if (s == null) return 0;
     final endUse = (e != null && !e.isBefore(s)) ? e : s;
     var count = 0;
     var cur = DateTime(s.year, s.month, s.day);
     final limit = DateTime(endUse.year, endUse.month, endUse.day);
-    while (!cur.isAfter(limit) && count < 15) {
+    while (!cur.isAfter(limit) && count < 60) {
       if (cur.weekday != DateTime.saturday && cur.weekday != DateTime.sunday) count++;
       cur = cur.add(const Duration(days: 1));
     }
     return count;
   }
-
-  double get _availableBalance =>
-      ((_makeupBalance?['available_hours'] ?? _today?['makeup_balance']?['available_hours']) as num?)?.toDouble() ?? 0.0;
 
   AppState get _state => AppScope.read(context);
   String get _todayKey => 'emp_att_today_${_state.user?.id}';
@@ -164,18 +155,12 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
 
   Future<void> _loadLeaves() async {
     try {
-      final results = await Future.wait<dynamic>([
-        Api.instance.myLeaves(),
-        Api.instance.makeupBalance().catchError((_) => <String, dynamic>{}),
-      ]);
-      final res = results[0] as List<dynamic>;
-      final bal = results[1] as Map<String, dynamic>;
+      final res = await Api.instance.myLeaves();
       final list = res.map((e) => Map<String, dynamic>.from(e as Map)).toList();
       _state.cache[_leavesKey] = list;
       if (mounted) {
         setState(() {
           _leaves = list;
-          if (bal.isNotEmpty) _makeupBalance = bal;
         });
       }
     } catch (_) {}
@@ -237,51 +222,9 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     }
   }
 
-  Future<void> _finishMakeupDuty() async {
-    final confirmed = await showConfirmDialog(
-      context,
-      title: 'Finish Make-Up Duty',
-      message:
-          'Complete your Make-Up Duty shift now and credit elapsed campus hours to your banked hours balance?',
-      confirmText: 'Finish & Credit Hours',
-      cancelText: 'Cancel',
-      variant: 'brand',
-      icon: Icons.verified_outlined,
-    );
-    if (!confirmed) return;
-
-    setState(() {
-      _punching = true;
-      _punchAction = 'locating_out';
-    });
-    try {
-      final fix = await getCurrentLocation();
-      setState(() => _punchAction = 'saving_out');
-      final res = await Api.instance.timeOut(fix.latitude, fix.longitude, accuracy: fix.accuracy);
-      if (!mounted) return;
-      showToast(context, (res is Map ? res['message'] : null)?.toString() ?? 'Make-Up Duty completed.');
-      for (final p in ['emp_att_today_', 'emp_dtr_', 'dtr_logs_', 'emp_dashboard_metrics_']) {
-        _state.invalidateCache(p);
-      }
-      await _loadToday();
-    } catch (e) {
-      if (mounted) {
-        showToast(context, e.toString().isEmpty ? 'Failed to finalize Make-Up Duty.' : e.toString(), error: true);
-      }
-    } finally {
-      if (mounted) {
-        setState(() {
-          _punching = false;
-          _punchAction = null;
-        });
-      }
-    }
-  }
-
   Future<void> _pickDate(bool start) async {
     final phtNow = DateTime.now().toUtc().add(const Duration(hours: 8));
-    final isOffset = _leaveType == 'Use Banked Hours';
-    final firstBound = isOffset ? DateTime(phtNow.year, phtNow.month, 1) : DateTime(phtNow.year - 1);
+    final firstBound = DateTime(phtNow.year, phtNow.month, phtNow.day).subtract(const Duration(days: 30));
     var initial = (start ? _start : _end) ?? _start ?? DateTime(phtNow.year, phtNow.month, phtNow.day);
     if (initial.isBefore(firstBound)) initial = firstBound;
     final picked = await showDatePicker(
@@ -294,62 +237,29 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     setState(() {
       if (start) {
         _start = picked;
-        if (_leaveType == 'Make-Up Duty' || _end == null || _end!.isBefore(picked)) {
+        if (_end == null || _end!.isBefore(picked)) {
           _end = picked;
         }
       } else {
         _end = picked;
       }
-      if (_leaveType == 'Make-Up Duty') {
-        _selectedDateHoliday = null;
-        if (!_isWeekendMakeup && _makeupHours > 5) _makeupHours = 5;
-      }
     });
-    if (_leaveType == 'Make-Up Duty' && start) {
-      try {
-        final h = await Api.instance.holidayForDate(isoDate(picked));
-        if (mounted) {
-          setState(() {
-            _selectedDateHoliday = h['is_holiday'] == true ? Map<String, dynamic>.from(h['holiday'] as Map) : null;
-            if (!_isNonWorkingMakeup && _makeupHours > 5) _makeupHours = 5;
-          });
-        }
-      } catch (_) {}
-    }
   }
 
   Future<void> _submitLeave() async {
-    final isMakeup = _leaveType == 'Make-Up Duty';
-    final isOffset = _leaveType == 'Use Banked Hours';
-    if (_start == null || (!isMakeup && _end == null) || _reason.text.trim().isEmpty) {
-      showToast(context, 'Please complete all required fields.', error: true);
+    if (_start == null || _end == null || _reason.text.trim().isEmpty) {
+      showToast(context, 'Please complete Start Date, End Date, and Reason.', error: true);
       return;
     }
-    if (!isMakeup && _end!.isBefore(_start!)) {
+    if (_end!.isBefore(_start!)) {
       showToast(context, 'End date cannot be earlier than the start date.', error: true);
       return;
-    }
-    final workdays = _countOffsetWorkdays(_start, _end ?? _start);
-    final reqOffsetHours = workdays <= 1 ? _offsetBlockHours.toDouble() : workdays * 8.0;
-    if (isOffset) {
-      if (workdays == 0) {
-        showToast(context, 'Selected dates fall only on weekends.', error: true);
-        return;
-      }
-      if (workdays > 5) {
-        showToast(context, 'Maximum of 5 consecutive working days per request.', error: true);
-        return;
-      }
-      if (_availableBalance < reqOffsetHours) {
-        showToast(context, 'Insufficient banked Make-Up Duty hours.', error: true);
-        return;
-      }
     }
 
     final confirmed = await showConfirmDialog(
       context,
-      title: 'Submit Time & Shift Request?',
-      message: 'Submit your $_leaveType request for department review and endorsement?',
+      title: 'Submit $_leaveType?',
+      message: 'Submit your $_leaveType request for department supervisor review and verification?',
       confirmText: 'Submit Request',
       cancelText: 'Cancel',
       variant: 'brand',
@@ -362,19 +272,14 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       final res = await Api.instance.applyLeave({
         'leave_type': _leaveType,
         'start_date': isoDate(_start!),
-        'end_date': isoDate(isMakeup ? _start! : (_end ?? _start!)),
+        'end_date': isoDate(_end!),
         'reason': _reason.text.trim(),
-        if (isMakeup) 'hours': _makeupHours.toDouble(),
-        if (isOffset) 'hours': reqOffsetHours,
       });
       if (!mounted) return;
       showToast(context, (res is Map ? res['message'] : null)?.toString() ?? 'Request submitted!');
       setState(() {
         _start = null;
         _end = null;
-        _makeupHours = 8;
-        _offsetBlockHours = 8;
-        _selectedDateHoliday = null;
         _reason.clear();
       });
       _state.invalidateCache('emp_leaves_');
@@ -399,7 +304,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       },
       children: [
         PageHeader(
-          title: leaves ? 'Time & Shift Requests' : 'Campus Presence Monitor',
+          title: leaves ? 'Leave & Official Business Requests' : 'Campus Presence Monitor',
           icon: leaves ? Icons.description_outlined : Icons.location_on_outlined,
           backLabel: leaves ? 'Back to Campus Presence' : 'Back to Dashboard',
           onBack: leaves ? () => _switchTab('dtr') : () => state.navigate('dashboard'),
@@ -433,7 +338,6 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       _ => onLeave ? 'active' : 'pending',
     };
     final timedIn = t?['has_timed_in'] == true;
-    final timedOut = t?['has_timed_out'] == true;
     final isContractActive = t == null ? true : t['is_contract_active'] != false;
     final contractState = (t?['contract_state'] ?? 'ACTIVE').toString();
     final contractGateMsg = (t?['contract_gate_message'] ??
@@ -649,55 +553,13 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                 ),
               ),
             ),
-            if (hasApprovedMakeup && timedIn && !timedOut) ...[
-              const SizedBox(width: 12),
-              Expanded(
-                child: SizedBox(
-                  height: 50,
-                  child: ElevatedButton(
-                    onPressed: _punching ? null : _finishMakeupDuty,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF1E293B),
-                      foregroundColor: Colors.white,
-                      disabledBackgroundColor: const Color(0xFFE2E8F0),
-                      disabledForegroundColor: const Color(0xFF94A3B8),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      elevation: 0,
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        if (_punchAction == 'locating_out' || _punchAction == 'saving_out') ...[
-                          const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                          ),
-                          const SizedBox(width: 8),
-                        ] else ...[
-                          const Icon(Icons.verified_outlined, size: 18),
-                          const SizedBox(width: 8),
-                        ],
-                        const Flexible(
-                          child: Text(
-                            'Finish Make-Up',
-                            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ],
           ]),
         ]),
       ),
       _ActionCard(
         icon: Icons.description_outlined,
-        title: 'Time & Shift Requests',
-        link: 'Manage',
+        title: 'Leave & Official Business',
+        link: 'File / Manage',
         onTap: () => _switchTab('leaves'),
       ),
       _ActionCard(
@@ -733,44 +595,20 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
           ]),
         );
 
-    final isMakeup = _leaveType == 'Make-Up Duty';
-    final isOffset = _leaveType == 'Use Banked Hours';
-    final workdays = _countOffsetWorkdays(_start, _end ?? _start);
-    final reqOffsetHours = workdays <= 1 ? _offsetBlockHours.toDouble() : workdays * 8.0;
-    final bal = _makeupBalance ?? (_today?['makeup_balance'] as Map<String, dynamic>?) ?? <String, dynamic>{};
-    final availHrs = ((bal['available_hours'] as num?) ?? 0).toDouble();
-    final monthEarned = ((bal['month_earned_hours'] as num?) ?? 0).toDouble();
-    final monthCap = ((bal['monthly_cap'] as num?) ?? 40).toDouble();
-    final totalCap = ((bal['balance_cap'] as num?) ?? 120).toDouble();
-    final invalidOffset = isOffset && _start != null && (workdays == 0 || workdays > 5 || availHrs < reqOffsetHours);
+    final workdays = _countWorkingDays(_start, _end ?? _start);
+    final isOb = _leaveType == 'Official Business (OB)';
+    final predContext = switch (_leaveType) {
+      'Official Business (OB)' => 'official_business',
+      'Sick Leave' => 'sick_leave',
+      'Emergency Leave' => 'emergency_leave',
+      _ => 'vacation_leave',
+    };
 
     return [
       AppCard(
-        padding: const EdgeInsets.all(16),
-        child: Row(children: [
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('BANKED MAKE-UP HOURS',
-                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.ink500)),
-              const SizedBox(height: 2),
-              Text('${availHrs.toStringAsFixed(1)} hrs',
-                  style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: AppColors.brand700)),
-              MutedText('Balance cap: ${totalCap.toInt()}h • Month: ${monthEarned.toStringAsFixed(1)} / ${monthCap.toInt()}h',
-                  size: 11.5),
-            ]),
-          ),
-          Column(crossAxisAlignment: CrossAxisAlignment.end, children: const [
-            Text('Weekday: 1.0x', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppColors.ink700)),
-            SizedBox(height: 2),
-            Text('Weekend/Holiday: 1.5x',
-                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF6D28D9))),
-          ]),
-        ]),
-      ),
-      AppCard(
         padding: const EdgeInsets.all(20),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const CardTitle('New Time & Shift Request'),
+          const CardTitle('File Leave / Official Business Request'),
           if (!isContractActive) ...[
             FlashBanner(
               contractGateMsg,
@@ -778,117 +616,47 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
               icon: Icons.lock_clock_outlined,
             ),
           ],
-          const FieldLabel('Request Category'),
+          const FieldLabel('Leave / Request Category'),
           DropdownButtonFormField<String>(
             initialValue: _leaveType,
             isExpanded: true,
             items: [for (final (v, l) in leaveTypes) DropdownMenuItem(value: v, child: Text(l))],
             onChanged: (v) => setState(() {
               _leaveType = v ?? _leaveType;
-              if (_leaveType == 'Make-Up Duty' && _start != null) _end = _start;
             }),
           ),
           const SizedBox(height: 14),
-          if (isMakeup) ...[
-            if (_start != null) ...[
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                margin: const EdgeInsets.only(bottom: 10),
-                decoration: BoxDecoration(
-                  color: _isNonWorkingMakeup ? const Color(0xFFF3E8FF) : const Color(0xFFF1F5F9),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: _isNonWorkingMakeup ? const Color(0xFFD8B4FE) : const Color(0xFFCBD5E1)),
-                ),
-                child: Text(
-                  _isNonWorkingMakeup
-                      ? 'Non-Working Day • 1.5x Rate (Est: +${(_makeupHours * 1.5).toStringAsFixed(1)}h banked)'
-                      : 'Weekday Extended Shift (After 5 PM) • 1.0x Rate (Est: +${_makeupHours.toStringAsFixed(1)}h banked)',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: _isNonWorkingMakeup ? const Color(0xFF7E22CE) : AppColors.ink700,
-                  ),
-                ),
-              ),
-            ],
-            Row(children: [
-              dateBox('Duty Date', _start, true),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  const FieldLabel('Hours', required: true),
-                  DropdownButtonFormField<int>(
-                    key: ValueKey('makeup_hrs_${_isNonWorkingMakeup}_$_makeupHours'),
-                    initialValue: _makeupHours,
-                    isExpanded: true,
-                    items: [
-                      for (final h in (_isNonWorkingMakeup || _start == null ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 2, 3, 4, 5]))
-                        DropdownMenuItem(value: h, child: Text('$h.0 ${h == 1 ? 'Hour' : 'Hours'}')),
-                    ],
-                    onChanged: (v) => setState(() => _makeupHours = v ?? _makeupHours),
-                  ),
-                ]),
-              ),
-            ]),
-            const SizedBox(height: 8),
-            const MutedText(
-              'Strict COA rule: Hours are banked only after verified Time-In & Time-Out (1h lunch deducted for spans > 5h).',
-              size: 11.5,
-            ),
-          ] else ...[
-            Row(children: [dateBox('Start Date', _start, true), const SizedBox(width: 12), dateBox('End Date', _end, false)]),
-            if (isOffset && workdays <= 1) ...[
-              const SizedBox(height: 12),
-              const FieldLabel('Time-Off Block'),
-              DropdownButtonFormField<int>(
-                initialValue: _offsetBlockHours,
-                isExpanded: true,
-                items: const [
-                  DropdownMenuItem(value: 8, child: Text('Full Day Offset (8.0 Hours)')),
-                  DropdownMenuItem(value: 4, child: Text('Half-Day Offset (4.0 Hours)')),
-                ],
-                onChanged: (v) => setState(() => _offsetBlockHours = v ?? 8),
-              ),
-            ],
-            if (isOffset && _start != null) ...[
-              const SizedBox(height: 10),
-              FlashBanner(
-                workdays == 0
-                    ? 'Selected dates fall only on weekends. Choose at least 1 regular workday.'
-                    : workdays > 5
-                        ? 'Maximum of 5 consecutive working days exceeded ($workdays workdays selected).'
-                        : availHrs < reqOffsetHours
-                            ? 'Insufficient balance: requires ${reqOffsetHours.toStringAsFixed(1)}h, available: ${availHrs.toStringAsFixed(1)}h.'
-                            : 'Covers $workdays workday(s) • Deducts ${reqOffsetHours.toStringAsFixed(1)}h • Remaining: ${(availHrs - reqOffsetHours).toStringAsFixed(1)}h',
-                tone: invalidOffset ? FlashTone.danger : FlashTone.info,
-                icon: invalidOffset ? Icons.error_outline : Icons.check_circle_outline,
-              ),
-            ],
-          ],
+          Row(children: [dateBox('Start Date', _start, true), const SizedBox(width: 12), dateBox('End Date', _end, false)]),
+          const SizedBox(height: 10),
+          FlashBanner(
+            _start != null
+                ? 'Covers $workdays working day(s) • Excused upon supervisor approval (retroactive up to 30 days).'
+                : 'Serves as a verified companion record to official biometrics so supervisors and AI Summarization recognize excused absences.',
+            tone: FlashTone.info,
+            icon: Icons.verified_user_outlined,
+          ),
           const SizedBox(height: 14),
           FieldLabel(
-            isMakeup ? 'Deliverables & Work Plan' : isOffset ? 'Reason & Handover Notes' : 'Off-Campus Assignment & Deliverables',
+            isOb ? 'Off-Campus Assignment & Justification' : 'Reason for Leave',
             required: true,
           ),
           PredictiveTextField(
             controller: _reason,
-            contextType: isMakeup ? 'makeup_duty' : isOffset ? 'use_banked_hours' : 'official_business',
-            fieldName: 'requestReason ($_leaveType)',
+            contextType: predContext,
+            fieldName: 'leaveReason ($_leaveType)',
             role: user.jobTitle,
             department: user.department,
-            hintText: isMakeup
-                ? 'Detail the specific deliverables to accomplish during Make-Up Duty...'
-                : isOffset
-                    ? 'State reason for using banked hours and handover arrangements...'
-                    : 'Detail the local off-campus university assignment and deliverables...',
+            hintText: isOb
+                ? 'Detail the official off-campus assignment, venue, and purpose...'
+                : 'Briefly explain your ${_leaveType.toLowerCase()} details and any handover arrangements...',
           ),
           const SizedBox(height: 18),
           SizedBox(
             height: 48,
             child: ElevatedButton.icon(
-              onPressed: _submittingLeave || !isContractActive || invalidOffset ? null : _submitLeave,
+              onPressed: _submittingLeave || !isContractActive ? null : _submitLeave,
               icon: const Icon(Icons.send, size: 16),
-              label: Text(_submittingLeave ? 'Submitting Request...' : 'Submit to Department Head'),
+              label: Text(_submittingLeave ? 'Submitting Request...' : 'Submit $_leaveType'),
             ),
           ),
         ]),

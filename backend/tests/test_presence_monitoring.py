@@ -2,11 +2,12 @@ import datetime
 import unittest
 from unittest.mock import patch
 
-from fastapi import BackgroundTasks
+from fastapi import BackgroundTasks, HTTPException
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.ai_service import generate_fallback_synthesis
 from app.database import Base
 from app import models, schemas
 from app.auth import assemble_full_name, normalize_existing_user_names, normalize_person_name
@@ -197,8 +198,8 @@ class PresenceMonitoringTests(unittest.TestCase):
 
     def test_mobile_version_endpoint_fields(self):
         res = get_mobile_app_version()
-        self.assertEqual(res["latest_version"], "1.1.3")
-        self.assertEqual(res["latest_build"], 9)
+        self.assertEqual(res["latest_version"], "1.1.4")
+        self.assertEqual(res["latest_build"], 10)
         self.assertTrue(res["apk_url"].endswith("/downloads/PerformaCOS.apk"))
         self.assertNotIn("localhost", res["apk_url"])
 
@@ -295,6 +296,61 @@ class PresenceMonitoringTests(unittest.TestCase):
         self.db.refresh(caps_user)
         self.assertEqual(caps_user.full_name, "John Paul T. Bobes")
         self.assertEqual(normalize_existing_user_names(self.db), 0)
+
+    def test_wave2_leave_filing_and_ai_summarization_excuses(self):
+        with patch.object(attendance, "get_pht_now", return_value=datetime.datetime(2026, 12, 1, 9, 0)), \
+             patch.object(attendance, "log_audit"):
+            # Retired Accreditation / Make-Up Duty is rejected
+            with self.assertRaises(HTTPException) as ctx:
+                attendance.apply_for_leave(
+                    attendance.LeaveApplyRequest(
+                        leave_type="Make-Up Duty",
+                        start_date="2026-12-01",
+                        end_date="2026-12-01",
+                        reason="Extra work",
+                    ),
+                    db=self.db,
+                    current_user=self.emp_zara,
+                )
+            self.assertEqual(ctx.exception.status_code, 400)
+
+            # Retroactive Sick Leave (within 30 days) succeeds cleanly
+            res = attendance.apply_for_leave(
+                attendance.LeaveApplyRequest(
+                    leave_type="Sick Leave",
+                    start_date="2026-11-30",
+                    end_date="2026-11-30",
+                    reason="Fever and medical checkup",
+                ),
+                db=self.db,
+                current_user=self.emp_zara,
+            )
+            leave_id = res["leave_id"]
+            attendance.review_leave_request(
+                leave_id=leave_id,
+                payload=attendance.LeaveReviewRequest(action="APPROVE", review_notes="Approved, excused."),
+                db=self.db,
+                current_user=self.hr_user,
+            )
+
+        stats = attendance.get_employee_attendance_stats(
+            employee_id=self.emp_zara.id,
+            db=self.db,
+            current_user=self.hr_user,
+        )
+        self.assertEqual(stats["sick_leave_days"], 1)
+        self.assertEqual(stats["approved_leave_days"], 1)
+        self.assertIn("1 verified Leave day(s)", stats["ai_attendance_summary"])
+
+        ai = generate_fallback_synthesis(
+            employee_name="Zara Mendoza",
+            department_name="College of Engineering",
+            tasks_count=10,
+            top_categories=["System Administration"],
+            attendance_stats=stats,
+        )
+        self.assertIn("1 supervisor-verified Leave day(s)", ai["narrative_summary"])
+        self.assertIn("approved and excused", ai["narrative_summary"])
 
 
 if __name__ == "__main__":

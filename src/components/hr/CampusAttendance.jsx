@@ -736,7 +736,7 @@ export default function CampusAttendance({ currentUser, onBack = null, initialTa
             >
               <div>
                 <div className="card-title" style={{ margin: 0 }}>
-                  University COS Time &amp; Shift Requests
+                  University COS Leave &amp; Official Business Requests
                 </div>
               </div>
 
@@ -771,9 +771,9 @@ export default function CampusAttendance({ currentUser, onBack = null, initialTa
                 <tr>
                   <th>Personnel</th>
                   <th>Department</th>
-                  <th>Category</th>
-                  <th>Schedule / Scope</th>
-                  <th>Reason &amp; Deliverables</th>
+                  <th>Leave / Request</th>
+                  <th>Schedule &amp; Days</th>
+                  <th>Reason &amp; Details</th>
                   <th>Status</th>
                 </tr>
               </thead>

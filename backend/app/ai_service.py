@@ -31,14 +31,25 @@ def generate_fallback_synthesis(
     """
     presence_rate = attendance_stats.get("campus_presence_rate", attendance_stats.get("punctuality_rate", 100)) if attendance_stats else 100
     arrival_rate = attendance_stats.get("punctuality_rate", 100) if attendance_stats else 100
+    approved_leave_days = attendance_stats.get("approved_leave_days", 0) if attendance_stats else 0
+    ob_days = attendance_stats.get("ob_days", 0) if attendance_stats else 0
     top_domains = ", ".join(top_categories[:3]) if top_categories else "institutional operational duties"
+
+    leave_clause = ""
+    if approved_leave_days > 0 or ob_days > 0:
+        parts = []
+        if approved_leave_days > 0:
+            parts.append(f"{approved_leave_days} supervisor-verified Leave day(s)")
+        if ob_days > 0:
+            parts.append(f"{ob_days} Official Business day(s)")
+        leave_clause = f" All missed campus days covered by {' and '.join(parts)} were duly approved and excused."
 
     narrative = (
         f"{employee_name} has delivered consistent, documented operational contributions to the {department_name} "
         f"at Eastern Visayas State University throughout the contracted service cycle. "
         f"With {tasks_count} verified daily accomplishment task records focused in {top_domains}, "
         f"a {presence_rate}% campus presence rate, and a {arrival_rate}% on-time arrival record, the employee demonstrates "
-        f"high reliability, adherence to institutional standards, and strong support for university operations."
+        f"high reliability, adherence to institutional standards, and strong support for university operations.{leave_clause}"
     )
 
     strengths = [
@@ -112,6 +123,10 @@ def generate_gemini_synthesis(
     punctuality_rate = attendance_stats.get("punctuality_rate", 100) if attendance_stats else 100
     late_days = attendance_stats.get("late_days", 0) if attendance_stats else 0
     days_logged = attendance_stats.get("total_days_logged", len(tasks)) if attendance_stats else len(tasks)
+    approved_leave_days = attendance_stats.get("approved_leave_days", 0) if attendance_stats else 0
+    sick_days = attendance_stats.get("sick_leave_days", 0) if attendance_stats else 0
+    vacation_days = attendance_stats.get("vacation_leave_days", 0) if attendance_stats else 0
+    emergency_days = attendance_stats.get("emergency_leave_days", 0) if attendance_stats else 0
     ob_days = attendance_stats.get("ob_days", 0) if attendance_stats else 0
 
     prompt = f"""
@@ -121,7 +136,8 @@ Review the following Contract of Service (COS) personnel performance records for
 Employee Name: {employee_name}
 Department / Office: {department_name}
 Total Verified Daily Accomplishment Reports (DAR): {len(tasks)} logged tasks
-Supplementary Campus Presence Monitoring: {presence_rate}% verified campus presence, {punctuality_rate}% after-grace on-time arrival rate, {days_logged} campus day(s) logged, {late_days} late arrival(s), {ob_days} Official Business day(s).
+Supplementary Campus Presence Monitoring: {presence_rate}% verified campus presence, {punctuality_rate}% after-grace on-time arrival rate, {days_logged} campus day(s) logged, {late_days} late arrival(s).
+Supervisor-Verified Excused Days (Do NOT treat these as unexcused absences): {approved_leave_days} Approved Leave day(s) (Sick: {sick_days}d, Vacation: {vacation_days}d, Emergency: {emergency_days}d), {ob_days} Official Business day(s).
 
 Sample Accomplished Tasks & Deliverables:
 {tasks_text}
@@ -341,71 +357,38 @@ def generate_fallback_prediction(
             ghost = " support departmental operational requirements in a timely manner."
         else:
             ghost = " and verified task deliverables for compliance with departmental targets."
-    elif context_type in ("overtime", "makeup_duty"):
+    elif context_type in ("sick_leave", "emergency_leave", "vacation_leave", "leave"):
         chips = [
-            "complete laboratory equipment inventory and maintenance tasks",
-            "execute pending departmental deliverables to bank make-up hours",
-            "conduct system testing and documentation on non-working day schedule",
+            "unable to report for duty due to medical consultation and recovery",
+            "attending to an urgent family matter with pending deliverables turned over",
+            "scheduled personal leave with department head coordination",
         ]
         if len(text_lower) < 3:
             ghost = ""
-        elif "test" in text_lower or "system" in text_lower:
-            ghost = " and verify all software modules and defect resolution logs."
-        elif "lab" in text_lower or "workstation" in text_lower:
-            ghost = " and ensure all laboratory terminals and peripheral units are secured."
-        elif "student" in text_lower or "consult" in text_lower:
-            ghost = " for academic consultation and laboratory support deliverables."
-        elif text_lower.endswith("continue") or text_lower.endswith("working on") or text_lower.endswith("to"):
-            ghost = " execute authorized make-up duty deliverables within the approved schedule."
+        elif "medical" in text_lower or "fever" in text_lower or "doctor" in text_lower or "sick" in text_lower:
+            ghost = " and will submit a medical certificate upon return to campus."
+        elif "family" in text_lower or "emergency" in text_lower:
+            ghost = " with urgent tasks endorsed to departmental colleagues during absence."
         elif text_lower.endswith("and"):
-            ghost = " document all verified tasks in the Daily Accomplishment Report."
+            ghost = " confirm task coverage with the immediate supervisor."
+        elif text_lower.endswith("to"):
+            ghost = " recover and resume regular assigned campus duties promptly."
         else:
-            ghost = " to fulfill departmental deliverables under approved Make-Up Duty."
-    elif context_type in ("overtime_review", "makeup_review"):
+            ghost = " with supervisor notice and handover of time-sensitive tasks."
+    elif context_type == "leave_review":
         chips = [
-            "approved; hours will be credited upon verified clock-out",
-            "endorsed subject to DAR submission and campus safety protocols",
-            "approved for make-up duty within authorized hour limits",
+            "approved; verified as an excused absence with supervisor acknowledgement",
+            "endorsed; supporting documentation noted in attendance records",
+            "disapproved due to insufficient documentation or overlapping schedule",
         ]
         if len(text_lower) < 3:
             ghost = ""
-        elif "continue" in text_lower or "proceed" in text_lower:
-            ghost = " on the designated deliverables ensuring all output targets are completed."
         elif "approved" in text_lower or "endorsed" in text_lower:
-            ghost = " subject to verified time-in, time-out, and Daily Accomplishment Report submission."
+            ghost = " and recorded as a supervisor-verified excused absence."
         elif "disapproved" in text_lower or "reject" in text_lower:
-            ghost = " due to schedule conflicts or insufficient justification for after-hours duty."
-        elif text_lower.endswith("and"):
-            ghost = " submit the verified Daily Accomplishment Report upon completion."
-        elif text_lower.endswith("to"):
-            ghost = " complete the specified deliverables within the approved make-up duty window."
+            ghost = " due to insufficient supporting justification or scheduling conflict."
         else:
-            ghost = " with hours credited upon actual verified attendance and DAR completion."
-    elif context_type == "use_banked_hours":
-        chips = [
-            "apply earned Make-Up Duty hours to offset scheduled absence",
-            "cover urgent personal matter with task turnover completed",
-            "offset emergency medical appointment using banked hours",
-        ]
-        if len(text_lower) < 3:
-            ghost = ""
-        elif text_lower.endswith("and"):
-            ghost = " ensure pending deliverables are endorsed prior to scheduled absence."
-        elif text_lower.endswith("to"):
-            ghost = " offset this absence using earned Make-Up Duty hours."
-        else:
-            ghost = " covered by accumulated Make-Up Duty banked hours with supervisor notice."
-    elif context_type == "offset_review":
-        chips = [
-            "approved; deducted from verified banked Make-Up Duty balance",
-            "endorsed subject to prior turnover of urgent deliverables",
-        ]
-        if len(text_lower) < 3:
-            ghost = ""
-        elif "approved" in text_lower or "endorsed" in text_lower:
-            ghost = " and deducted from the employee's verified Make-Up Duty hours balance."
-        else:
-            ghost = " subject to banked hour verification and task handover."
+            ghost = " and noted in the employee's verified attendance record."
     elif context_type == "official_business":
         chips = [
             "represent university in designated official capacity",
@@ -600,16 +583,13 @@ def generate_predictive_completion(
     context_descriptions = {
         "evaluation": "Official Performance Appraisal Qualitative Evaluation (Strengths / Areas for Improvement)",
         "dar": "Employee Daily Accomplishment Report (DAR) Work Deliverables Entry",
-        "makeup_duty": "COS Employee Make-Up Duty Request Deliverables (Non-Working Day / Extended Shift)",
-        "makeup_review": "Department Head Supervisory Make-Up Duty Endorsement and Verification Notes",
-        "use_banked_hours": "COS Employee Banked Make-Up Hours Offset Justification (4h Half-Day / 8h Full-Day Block)",
-        "offset_review": "Department Head Supervisory Banked Hours Offset Approval Notes",
-        "leave": "COS Employee Time & Shift Request Justification (Make-Up Duty / Banked Hours / Official Business)",
-        "leave_review": "Department Head Supervisory Request Review and Endorsement",
-        "overtime": "COS Employee Make-Up Duty Work Plan / Stated Deliverables",
-        "overtime_review": "Department Head Supervisory Make-Up Duty Endorsement & Conditions",
+        "sick_leave": "COS Employee Sick Leave Justification (Medical / Health Absence Verification)",
+        "vacation_leave": "COS Employee Vacation Leave Request Justification",
+        "emergency_leave": "COS Employee Emergency Leave Justification (Urgent Personal / Family Matter)",
+        "leave": "COS Employee Leave or Official Business Request Justification",
+        "leave_review": "Department Head Supervisory Leave Verification and Acknowledgement Notes",
         "official_business": "Employee Official Business (OB) Slip / Local Campus Travel Justification (COA Res. No. 2021-044)",
-        "ob_review": "Department Head Supervisory Official Business (OB) Travel Endorsement",
+        "ob_review": "Department Head Supervisory Official Business (OB) Endorsement",
         "fast_track": "Official Supervisory Recommendation for Contract Non-Renewal / Performance Non-Compliance Justification",
         "hr_renewal": "HRMO Administrative Contract Finalization and Renewal Resolution Official Remarks",
         "exit_reason": "COS Employee Voluntary Non-Renewal of Contract Statement / Exit Reason",

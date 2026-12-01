@@ -118,26 +118,45 @@ export function partitionRequestsByTimeline(items = [], todayIso = getTodayPhtIs
 
 export function resolveCosRequestKind(req) {
   const kind = req?.request_kind;
-  if (kind === 'MAKEUP_DUTY' || kind === 'USE_BANKED_HOURS' || kind === 'OFFICIAL_BUSINESS') {
+  if (
+    kind === 'SICK_LEAVE' ||
+    kind === 'VACATION_LEAVE' ||
+    kind === 'EMERGENCY_LEAVE' ||
+    kind === 'OFFICIAL_BUSINESS' ||
+    kind === 'MAKEUP_DUTY' ||
+    kind === 'USE_BANKED_HOURS'
+  ) {
     return kind;
   }
   const low = String(req?.leave_type || '').toLowerCase();
+  if (low.includes('sick')) return 'SICK_LEAVE';
+  if (low.includes('vacation')) return 'VACATION_LEAVE';
+  if (low.includes('emergency')) return 'EMERGENCY_LEAVE';
+  if (low.includes('official business') || low.includes('(ob)') || low === 'ob') return 'OFFICIAL_BUSINESS';
   if (low.includes('make-up') || low.includes('makeup') || low.includes('overtime')) return 'MAKEUP_DUTY';
   if (low.includes('banked') || low.includes('offset')) return 'USE_BANKED_HOURS';
-  if (low.includes('official business') || low.includes('(ob)') || low === 'ob') return 'OFFICIAL_BUSINESS';
   return 'LEGACY_LEAVE';
 }
 
 export function getRequestBadgeStyle(req) {
   const kind = resolveCosRequestKind(req);
+  if (kind === 'SICK_LEAVE') {
+    return { kind, bg: '#fef2f2', color: '#b91c1c', border: '#fecaca' };
+  }
+  if (kind === 'VACATION_LEAVE') {
+    return { kind, bg: '#ecfdf5', color: '#047857', border: '#a7f3d0' };
+  }
+  if (kind === 'EMERGENCY_LEAVE') {
+    return { kind, bg: '#fffbeb', color: '#b45309', border: '#fde68a' };
+  }
+  if (kind === 'OFFICIAL_BUSINESS') {
+    return { kind, bg: '#eff6ff', color: '#1d4ed8', border: '#bfdbfe' };
+  }
   if (kind === 'MAKEUP_DUTY') {
     return { kind, bg: '#f5f3ff', color: '#6d28d9', border: '#ddd6fe' };
   }
   if (kind === 'USE_BANKED_HOURS') {
     return { kind, bg: '#ecfdf5', color: '#047857', border: '#a7f3d0' };
-  }
-  if (kind === 'OFFICIAL_BUSINESS') {
-    return { kind, bg: '#eff6ff', color: '#1d4ed8', border: '#bfdbfe' };
   }
   return { kind, bg: '#f8fafc', color: '#334155', border: '#e2e8f0' };
 }
@@ -151,7 +170,7 @@ export function formatRequestScope(req, { compact = false } = {}) {
     const credited = Number(req?.credited_hours || 0);
     const base = hours ? `${hours} hr(s)${compact ? '' : rate}` : 'Make-Up Duty';
     if (req?.status === 'APPROVED' && credited > 0) {
-      return compact ? `${base} (+${credited}h)` : `${base} • Banked: ${credited}h`;
+      return compact ? `${base} (+${credited}h)` : `${base} • Credited: ${credited}h`;
     }
     return base;
   }
@@ -159,5 +178,5 @@ export function formatRequestScope(req, { compact = false } = {}) {
     const hrs = Number(hours || days * 8);
     return compact ? `-${hrs}h (${days}d)` : `${hrs} hr(s) Offset (${days} day${days > 1 ? 's' : ''})`;
   }
-  return compact ? `${days}d` : `${days} day(s)`;
+  return compact ? `${days}d` : `${days} working day${days > 1 ? 's' : ''}`;
 }

@@ -400,7 +400,7 @@ export default function DepartmentAttendance({ currentUser, onBack = null, initi
               }}
             >
               <div className="card-title" style={{ margin: 0 }}>
-                Staff Time &amp; Shift Requests
+                Staff Leave &amp; Official Business Requests
               </div>
               <RequestTimelineFilterBar
                 value={requestTimelineFilter}
@@ -415,9 +415,9 @@ export default function DepartmentAttendance({ currentUser, onBack = null, initi
                 <thead>
                   <tr>
                     <th>Employee</th>
-                    <th>Category</th>
-                    <th>Schedule / Scope</th>
-                    <th>Reason &amp; Deliverables</th>
+                    <th>Leave / Request</th>
+                    <th>Schedule &amp; Days</th>
+                    <th>Reason &amp; Details</th>
                     <th>Status</th>
                     <th style={{ textAlign: 'right' }}>Review Action</th>
                   </tr>
@@ -530,11 +530,9 @@ export default function DepartmentAttendance({ currentUser, onBack = null, initi
         />
       )}
 
-      {/* Review / View Time & Shift Request Modal */}
+      {/* Review / View Leave & OB Request Modal */}
       {selectedLeave && (() => {
         const reqKind = resolveCosRequestKind(selectedLeave);
-        const isMakeup = reqKind === 'MAKEUP_DUTY';
-        const isOffset = reqKind === 'USE_BANKED_HOURS';
         const isOb = reqKind === 'OFFICIAL_BUSINESS';
         const cleanReason = selectedLeave.reason?.replace(/^\[[^\]]+\]\s*/, '') || selectedLeave.reason;
 
@@ -556,8 +554,8 @@ export default function DepartmentAttendance({ currentUser, onBack = null, initi
                     <Calendar size={18} color="var(--brand-700)" />
                     <span>
                       {selectedLeave.status === 'PENDING_DEPT_HEAD'
-                        ? (isMakeup ? 'Review Make-Up Duty Request' : isOffset ? 'Review Banked Hours Offset' : 'Review Time & Shift Request')
-                        : (isMakeup ? 'Make-Up Duty Request Details' : isOffset ? 'Banked Hours Offset Details' : 'Time & Shift Request Details')}
+                        ? (isOb ? 'Review Official Business Request' : 'Review Leave Request')
+                        : (isOb ? 'Official Business Request Details' : 'Leave Request Details')}
                     </span>
                   </div>
                   <div className="muted" style={{ fontSize: '12.5px', marginTop: '2px' }}>
@@ -592,34 +590,23 @@ export default function DepartmentAttendance({ currentUser, onBack = null, initi
               >
                 <div>
                   <span className="muted" style={{ fontSize: '11.5px', display: 'block', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                    Request Category
+                    Leave / Request Category
                   </span>
                   <strong style={{ fontSize: '14px', color: 'var(--ink-900)' }}>
                     {selectedLeave.leave_type}
                   </strong>
-                  {isOffset && typeof selectedLeave.employee_available_balance === 'number' && (
-                    <div style={{ fontSize: '11.5px', color: '#047857', fontWeight: 600, marginTop: '2px' }}>
-                      Available Balance: {selectedLeave.employee_available_balance.toFixed(1)}h
-                    </div>
-                  )}
                 </div>
 
                 <div>
                   <span className="muted" style={{ fontSize: '11.5px', display: 'block', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                    Schedule &amp; Credit Scope
+                    Covered Dates &amp; Duration
                   </span>
                   <strong style={{ fontSize: '14px', color: 'var(--ink-900)' }}>
                     {selectedLeave.start_date === selectedLeave.end_date
                       ? selectedLeave.start_date
                       : `${selectedLeave.start_date} to ${selectedLeave.end_date}`}
                   </strong>
-                  <div
-                    style={{
-                      fontSize: '11.5px',
-                      fontWeight: isMakeup || isOffset ? 600 : 400,
-                      color: isMakeup ? '#6d28d9' : isOffset ? '#047857' : 'var(--ink-500)',
-                    }}
-                  >
+                  <div style={{ fontSize: '11.5px', color: 'var(--ink-500)' }}>
                     {formatRequestScope(selectedLeave)}
                   </div>
                 </div>
@@ -646,7 +633,7 @@ export default function DepartmentAttendance({ currentUser, onBack = null, initi
               {/* Employee Justification */}
               <div style={{ marginBottom: '18px' }}>
                 <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, marginBottom: '6px', color: 'var(--ink-800)' }}>
-                  {isMakeup ? 'Deliverables & Work Plan' : isOffset ? 'Offset Reason & Handover Notes' : 'Off-Campus Justification & Deliverables'}
+                  {isOb ? 'Off-Campus Justification & Assignment Details' : 'Leave Reason & Details'}
                 </label>
                 <div
                   style={{
@@ -701,7 +688,7 @@ export default function DepartmentAttendance({ currentUser, onBack = null, initi
                 <form onSubmit={(e) => e.preventDefault()}>
                   <div style={{ marginBottom: '18px' }}>
                     <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, marginBottom: '6px', color: 'var(--ink-800)' }}>
-                      Supervisor Endorsement Remarks (Optional)
+                      Supervisor Verification Remarks (Optional)
                     </label>
                     <PredictiveTextarea
                       id="supervisorLeaveRemarksInput"
@@ -709,16 +696,12 @@ export default function DepartmentAttendance({ currentUser, onBack = null, initi
                       value={reviewNotes}
                       onChange={(e) => setReviewNotes(e.target.value)}
                       placeholder={
-                        isMakeup
-                          ? 'State Make-Up Duty endorsement notes or deliverable verification conditions...'
-                          : isOffset
-                          ? 'Confirm banked hour deduction approval and task handover coverage...'
-                          : isOb
-                          ? 'State official business endorsement notes or reporting requirements...'
-                          : 'Provide notes, conditions, or recommendations...'
+                        isOb
+                          ? 'State official business verification notes or reporting expectations...'
+                          : 'Add supervisor verification or acknowledgement notes...'
                       }
-                      contextType={isMakeup ? 'makeup_review' : isOffset ? 'offset_review' : isOb ? 'ob_review' : 'leave_review'}
-                      fieldName={isMakeup ? 'supervisorMakeupRemarks' : isOffset ? 'supervisorOffsetRemarks' : isOb ? 'supervisorObRemarks' : 'supervisorLeaveRemarks'}
+                      contextType={isOb ? 'ob_review' : 'leave_review'}
+                      fieldName={isOb ? 'supervisorObRemarks' : 'supervisorLeaveRemarks'}
                       role={currentUser?.job_title || 'Department Head'}
                       department={typeof currentUser?.department === 'object' ? (currentUser?.department?.name || selectedLeave?.department || 'Academic Department') : (currentUser?.department || selectedLeave?.department || 'Academic Department')}
                       itemContext={`Employee: ${selectedLeave.employee_name}. Category: ${selectedLeave.leave_type} (${formatRequestScope(selectedLeave)}). Date: ${selectedLeave.start_date}. Particulars: "${cleanReason}"`}
@@ -755,14 +738,7 @@ export default function DepartmentAttendance({ currentUser, onBack = null, initi
                         cursor: 'pointer',
                       }}
                     >
-                      <X size={15} />{' '}
-                      {isMakeup
-                        ? 'Disapprove Make-Up'
-                        : isOffset
-                        ? 'Disapprove Offset'
-                        : isOb
-                        ? 'Disapprove OB'
-                        : 'Disapprove Request'}
+                      <X size={15} /> {isOb ? 'Disapprove OB' : 'Disapprove Request'}
                     </button>
 
                     <button
@@ -783,14 +759,7 @@ export default function DepartmentAttendance({ currentUser, onBack = null, initi
                         cursor: 'pointer',
                       }}
                     >
-                      <Check size={15} />{' '}
-                      {isMakeup
-                        ? 'Approve Make-Up'
-                        : isOffset
-                        ? 'Approve Offset'
-                        : isOb
-                        ? 'Approve OB'
-                        : 'Approve Request'}
+                      <Check size={15} /> {isOb ? 'Approve OB' : 'Approve Request'}
                     </button>
                   </div>
                 </form>

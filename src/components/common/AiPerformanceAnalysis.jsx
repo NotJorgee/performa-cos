@@ -356,9 +356,9 @@ export default function AiPerformanceAnalysis({
             </div>
 
             <div style={{ background: '#fff', border: '1px solid var(--line)', borderRadius: '8px', padding: '10px 12px' }}>
-              <div className="muted" style={{ fontSize: '10.5px', textTransform: 'uppercase', fontWeight: 600 }}>Make-Up / OB</div>
+              <div className="muted" style={{ fontSize: '10.5px', textTransform: 'uppercase', fontWeight: 600 }}>Approved Leaves / OB</div>
               <div style={{ fontSize: '16px', fontWeight: 800, color: 'var(--brand-700)', marginTop: '2px' }}>
-                {attendanceStats?.makeup_hours_earned ?? 0}h / {attendanceStats?.ob_days ?? attendanceStats?.total_approved_leaves ?? 0}d
+                {attendanceStats?.approved_leave_days ?? 0}d Leave / {attendanceStats?.ob_days ?? 0}d OB
               </div>
             </div>
           </div>

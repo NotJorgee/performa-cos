@@ -146,14 +146,22 @@ def _resolve_today_requests(user_id: int, target_date: datetime.date, db: Sessio
         .all()
     )
     active_leave = next(
-        (r for r in reqs if resolve_request_kind(r.leave_type, getattr(r, "request_kind", None)) in ("USE_BANKED_HOURS", "OFFICIAL_BUSINESS", "LEGACY_LEAVE")),
+        (
+            r
+            for r in reqs
+            if resolve_request_kind(r.leave_type, getattr(r, "request_kind", None))
+            in (
+                "SICK_LEAVE",
+                "VACATION_LEAVE",
+                "EMERGENCY_LEAVE",
+                "OFFICIAL_BUSINESS",
+                "USE_BANKED_HOURS",
+                "LEGACY_LEAVE",
+            )
+        ),
         None,
     )
-    approved_makeup = next(
-        (r for r in reqs if resolve_request_kind(r.leave_type, getattr(r, "request_kind", None)) == "MAKEUP_DUTY"),
-        None,
-    )
-    return active_leave, approved_makeup
+    return active_leave, None
 
 
 def resolve_monitoring_window(
@@ -250,16 +258,21 @@ def resolve_normalized_time_in(
 
 
 # ---------------------------------------------------------------------------
-# COS Make-Up Duty, Banked Hours & Official Business (OB) Policy Engine
-# (CSC-DBM JC No. 2, s. 2004 / JC No. 2, s. 2015 & COA Res. No. 2021-044)
+# COS Companion Leave & Official Business (OB) Categories
 # ---------------------------------------------------------------------------
-CATEGORY_MAKEUP = "Make-Up Duty"
-CATEGORY_OFFSET = "Use Banked Hours"
+CATEGORY_SICK_LEAVE = "Sick Leave"
+CATEGORY_VACATION_LEAVE = "Vacation Leave"
+CATEGORY_EMERGENCY_LEAVE = "Emergency Leave"
 CATEGORY_OB = "Official Business (OB)"
 
+# Retired legacy labels kept only for backward compatibility when reading past records
+CATEGORY_MAKEUP = "Make-Up Duty"
+CATEGORY_OFFSET = "Use Banked Hours"
+
 VALID_COS_CATEGORIES = {
-    CATEGORY_MAKEUP: "MAKEUP_DUTY",
-    CATEGORY_OFFSET: "USE_BANKED_HOURS",
+    CATEGORY_SICK_LEAVE: "SICK_LEAVE",
+    CATEGORY_VACATION_LEAVE: "VACATION_LEAVE",
+    CATEGORY_EMERGENCY_LEAVE: "EMERGENCY_LEAVE",
     CATEGORY_OB: "OFFICIAL_BUSINESS",
 }
 
@@ -270,17 +283,46 @@ MAX_NONWORKING_MAKEUP_HOURS = 12.0
 
 
 def resolve_request_kind(leave_type: Optional[str], db_kind: Optional[str] = None) -> str:
-    """Normalizes stored request category/kind to canonical MAKEUP_DUTY, USE_BANKED_HOURS, or OFFICIAL_BUSINESS."""
-    if db_kind in ("MAKEUP_DUTY", "USE_BANKED_HOURS", "OFFICIAL_BUSINESS"):
+    """Normalizes stored request category/kind to canonical Leave, OB, or legacy kinds."""
+    if db_kind in (
+        "SICK_LEAVE",
+        "VACATION_LEAVE",
+        "EMERGENCY_LEAVE",
+        "OFFICIAL_BUSINESS",
+        "MAKEUP_DUTY",
+        "USE_BANKED_HOURS",
+    ):
         return db_kind
     low = (leave_type or "").lower()
+    if "sick" in low:
+        return "SICK_LEAVE"
+    if "vacation" in low:
+        return "VACATION_LEAVE"
+    if "emergency" in low:
+        return "EMERGENCY_LEAVE"
+    if "official business" in low or low == "ob" or "(ob)" in low:
+        return "OFFICIAL_BUSINESS"
     if "make-up" in low or "makeup" in low or "overtime" in low:
         return "MAKEUP_DUTY"
     if "banked" in low or "offset" in low:
         return "USE_BANKED_HOURS"
-    if "official business" in low or low == "ob" or "(ob)" in low:
-        return "OFFICIAL_BUSINESS"
     return "LEGACY_LEAVE"
+
+
+def is_leave_or_ob_kind(req_kind: str) -> bool:
+    """Returns True for Leave/OB requests that excuse presence without requiring campus attendance."""
+    return req_kind != "MAKEUP_DUTY"
+
+
+def format_request_label(req_kind: str, leave_type: Optional[str] = None) -> str:
+    return {
+        "SICK_LEAVE": "Sick Leave Request",
+        "VACATION_LEAVE": "Vacation Leave Request",
+        "EMERGENCY_LEAVE": "Emergency Leave Request",
+        "OFFICIAL_BUSINESS": "Official Business (OB) Slip",
+        "MAKEUP_DUTY": "Make-Up Duty Request",
+        "USE_BANKED_HOURS": "Banked Hours Offset",
+    }.get(req_kind, f"{leave_type or 'Leave'} Request")
 
 
 def is_non_working_day(target_date: datetime.date, db: Session) -> Tuple[bool, Optional[str]]:
@@ -1126,7 +1168,7 @@ def get_today_status(
         .all()
     )
     active_leave = next(
-        (r for r in today_reqs if resolve_request_kind(r.leave_type, getattr(r, "request_kind", None)) in ("USE_BANKED_HOURS", "OFFICIAL_BUSINESS", "LEGACY_LEAVE")),
+        (r for r in today_reqs if is_leave_or_ob_kind(resolve_request_kind(r.leave_type, getattr(r, "request_kind", None)))),
         None,
     )
     approved_makeup = next(
@@ -1303,7 +1345,7 @@ def get_department_attendance_roster(
             .all()
         )
         leave = next(
-            (r for r in sub_reqs if resolve_request_kind(r.leave_type, getattr(r, "request_kind", None)) in ("USE_BANKED_HOURS", "OFFICIAL_BUSINESS", "LEGACY_LEAVE")),
+            (r for r in sub_reqs if is_leave_or_ob_kind(resolve_request_kind(r.leave_type, getattr(r, "request_kind", None)))),
             None,
         )
         makeup_req = next(
@@ -1572,7 +1614,7 @@ def get_campus_attendance_overview(
         leaves = len({
             r.user_id
             for r in dept_approved_reqs
-            if resolve_request_kind(r.leave_type, getattr(r, "request_kind", None)) in ("USE_BANKED_HOURS", "OFFICIAL_BUSINESS", "LEGACY_LEAVE")
+            if is_leave_or_ob_kind(resolve_request_kind(r.leave_type, getattr(r, "request_kind", None)))
         })
 
         dept_on_campus = 0
@@ -1773,7 +1815,7 @@ def get_payroll_dtr_packet(
         has_dar = len(day_dars) > 0
         day_reqs = [l for l in leaves if l.start_date <= curr_date <= l.end_date]
         leave = next(
-            (r for r in day_reqs if resolve_request_kind(r.leave_type, getattr(r, "request_kind", None)) in ("USE_BANKED_HOURS", "OFFICIAL_BUSINESS", "LEGACY_LEAVE")),
+            (r for r in day_reqs if is_leave_or_ob_kind(resolve_request_kind(r.leave_type, getattr(r, "request_kind", None)))),
             None,
         )
         makeup_req = next(
@@ -1978,12 +2020,27 @@ def get_employee_attendance_stats(
         )
         .all()
     )
+    sick_leave_days = 0
+    vacation_leave_days = 0
+    emergency_leave_days = 0
     ob_days = 0
     for r in approved_leaves:
-        if resolve_request_kind(r.leave_type, getattr(r, "request_kind", None)) == "OFFICIAL_BUSINESS":
-            ob_days += int(r.days_count or 1)
-    total_approved_leaves = sum(int(l.days_count or 1) for l in approved_leaves)
-    makeup_bal = compute_makeup_balance(employee_id, db)
+        kind = resolve_request_kind(r.leave_type, getattr(r, "request_kind", None))
+        d_cnt = int(r.days_count or 1)
+        if kind == "OFFICIAL_BUSINESS":
+            ob_days += d_cnt
+        elif kind == "SICK_LEAVE":
+            sick_leave_days += d_cnt
+        elif kind == "VACATION_LEAVE":
+            vacation_leave_days += d_cnt
+        elif kind == "EMERGENCY_LEAVE":
+            emergency_leave_days += d_cnt
+    total_approved_leaves = sum(
+        int(l.days_count or 1)
+        for l in approved_leaves
+        if resolve_request_kind(l.leave_type, getattr(l, "request_kind", None)) != "MAKEUP_DUTY"
+    )
+    excused_leave_days = max(0, total_approved_leaves - ob_days)
 
     dar_tasks = (
         db.query(models.DailyAccomplishmentReport)
@@ -2003,10 +2060,10 @@ def get_employee_attendance_stats(
 
     ai_bullet = (
         f"Recorded {campus_presence_rate}% verified campus presence and a {punctuality_rate}% on-time arrival rate "
-        f"across {total_days} monitored day(s), with {late} late arrival(s), {makeup_bal['earned_total_hours']}h Make-Up Duty earned, "
+        f"across {total_days} monitored day(s), with {late} late arrival(s), {excused_leave_days} supervisor-verified Leave day(s), "
         f"{ob_days} Official Business day(s), and {dar_tasks} DAR submission(s)."
         if total_days > 0
-        else f"Completed {dar_tasks} DAR submission(s) with {ob_days} Official Business day(s) and {makeup_bal['earned_total_hours']}h Make-Up Duty logged."
+        else f"Completed {dar_tasks} DAR submission(s) with {excused_leave_days} verified Leave day(s) and {ob_days} Official Business day(s)."
     )
 
     return {
@@ -2018,8 +2075,10 @@ def get_employee_attendance_stats(
         "punctuality_rate": punctuality_rate,
         "campus_presence_rate": campus_presence_rate,
         "after_grace_arrival_rate": punctuality_rate,
-        "makeup_hours_earned": makeup_bal["earned_total_hours"],
-        "makeup_hours_used": makeup_bal["used_total_hours"],
+        "approved_leave_days": excused_leave_days,
+        "sick_leave_days": sick_leave_days,
+        "vacation_leave_days": vacation_leave_days,
+        "emergency_leave_days": emergency_leave_days,
         "ob_days": ob_days,
         "total_approved_leaves": total_approved_leaves,
         "total_dar_tasks": dar_tasks,
@@ -2053,26 +2112,26 @@ def apply_for_leave(
     current_user: models.UserAccount = Depends(get_current_user),
 ):
     """
-    Submits a COS Time & Shift Request (Make-Up Duty, Use Banked Hours, or Official Business (OB)).
-    Enforces CSC-DBM JC No. 2, s. 2004 rates (1.0x/1.5x) & caps (40h/mo, 120h max, 4h/8h blocks)
-    and COA Resolution No. 2021-044 local OB rules.
+    Submits a COS Leave or Official Business (OB) request (Sick Leave, Vacation Leave,
+    Emergency Leave, or Official Business (OB)) as a supervisor-verified companion record
+    to government biometrics. Supports retroactive filing up to 30 days back for missed dates.
     """
     if current_user.role != "COS Employee":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Make-Up Duty, Banked Hours, and Official Business requests are designated exclusively for Contract of Service (COS) personnel.",
+            detail="Leave and Official Business requests are designated exclusively for Contract of Service (COS) personnel.",
         )
 
     req_kind = VALID_COS_CATEGORIES.get(payload.leave_type)
     if not req_kind:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid request category. COS personnel may only file Make-Up Duty, Use Banked Hours, or Official Business (OB).",
+            detail="Invalid leave category. Choose Sick Leave, Vacation Leave, Emergency Leave, or Official Business (OB).",
         )
 
     reason_text = (payload.reason or "").strip()
     if not reason_text:
-        raise HTTPException(status_code=400, detail="Justification / deliverables reason is required.")
+        raise HTTPException(status_code=400, detail="Leave / Official Business reason is required.")
 
     try:
         start_d = datetime.date.fromisoformat(payload.start_date)
@@ -2080,11 +2139,15 @@ def apply_for_leave(
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD.")
 
-    if req_kind == "MAKEUP_DUTY":
-        end_d = start_d
-
     if end_d < start_d:
         raise HTTPException(status_code=400, detail="End date cannot be earlier than start date.")
+
+    pht_today = get_pht_now().date()
+    if start_d < (pht_today - datetime.timedelta(days=30)):
+        raise HTTPException(
+            status_code=400,
+            detail="Retroactive leave filing is limited to dates within the past 30 days.",
+        )
 
     # Enforce active contract gate for requested dates
     start_gate = resolve_cos_contract_gate(current_user, start_d)
@@ -2094,84 +2157,10 @@ def apply_for_leave(
     if not end_gate["is_active_contract"]:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=end_gate["reason"])
 
-    pht_today = get_pht_now().date()
-    days_cnt = (end_d - start_d).days + 1
+    workdays = get_working_days_in_range(start_d, end_d, db)
+    days_cnt = len(workdays) if workdays else ((end_d - start_d).days + 1)
     req_hours: Optional[float] = None
     req_multiplier: Optional[float] = None
-
-    if req_kind == "MAKEUP_DUTY":
-        is_non_work, holiday_label = is_non_working_day(start_d, db)
-        req_multiplier = 1.5 if is_non_work else 1.0
-        if not payload.hours or payload.hours <= 0:
-            raise HTTPException(status_code=400, detail="Please specify the requested Make-Up Duty hours.")
-        if is_non_work:
-            if payload.hours > MAX_NONWORKING_MAKEUP_HOURS:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Non-working day Make-Up Duty cannot exceed {MAX_NONWORKING_MAKEUP_HOURS:g} base hours per day.",
-                )
-        elif payload.hours > MAX_WEEKDAY_MAKEUP_HOURS:
-            raise HTTPException(
-                status_code=400,
-                detail="Weekday extended Make-Up Duty cannot exceed 5.0 hours (5:00 PM to 10:00 PM campus closing).",
-            )
-        req_hours = round(float(payload.hours), 2)
-
-        bal = compute_makeup_balance(current_user.id, db, target_month=start_d.month, target_year=start_d.year)
-        if bal["monthly_remaining"] <= 0:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Monthly Make-Up Duty cap of {MONTHLY_ACCRUAL_CAP:g} hours for {start_d.strftime('%B %Y')} has already been reached.",
-            )
-        if bal["balance_cap_remaining"] <= 0:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Maximum banked balance cap of {TOTAL_BALANCE_CAP:g} hours reached. Please use existing banked hours first.",
-            )
-
-    elif req_kind == "USE_BANKED_HOURS":
-        # Choice B: Today, upcoming dates, OR missed workdays within the current calendar month
-        if start_d < pht_today and (start_d.year != pht_today.year or start_d.month != pht_today.month):
-            raise HTTPException(
-                status_code=400,
-                detail="Banked hours can only be applied to today, upcoming dates, or missed workdays within the current month.",
-            )
-
-        workdays = get_working_days_in_range(start_d, end_d, db)
-        if not workdays:
-            raise HTTPException(
-                status_code=400,
-                detail="Selected date(s) fall entirely on weekends or holidays. Banked hours only apply to regular workdays.",
-            )
-        if len(workdays) > 5:
-            raise HTTPException(
-                status_code=400,
-                detail="Banked hours can be availed for a maximum of 5 consecutive working days per request (CSC-DBM JC No. 2, s. 2004).",
-            )
-
-        days_cnt = len(workdays)
-        if payload.hours is None:
-            req_hours = float(days_cnt * 8.0)
-        else:
-            req_hours = round(float(payload.hours), 2)
-            if days_cnt == 1:
-                if req_hours not in (4.0, 8.0):
-                    raise HTTPException(
-                        status_code=400,
-                        detail="Single-day banked hours requests must be in blocks of 4.0 hours (half-day) or 8.0 hours (full-day).",
-                    )
-            elif abs(req_hours - (days_cnt * 8.0)) > 0.01:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Multi-day banked hours requests must use full 8.0-hour blocks per working day ({days_cnt * 8} hours for {days_cnt} workdays).",
-                )
-
-        bal = compute_makeup_balance(current_user.id, db)
-        if bal["available_hours"] < req_hours:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Insufficient banked hours. Available balance (after pending requests): {bal['available_hours']:g}h; requested: {req_hours:g}h.",
-            )
 
     leave_entry = models.LeaveRequest(
         user_id=current_user.id,
@@ -2228,14 +2217,8 @@ def apply_for_leave(
         else:
             all_dept_heads = dept_heads
 
-        req_label = (
-            "Make-Up Duty Request"
-            if req_kind == "MAKEUP_DUTY"
-            else "Banked Hours Offset"
-            if req_kind == "USE_BANKED_HOURS"
-            else "Official Business (OB) Slip"
-        )
-        scope_info = f" ({req_hours:g} hr(s))" if req_hours else f" ({days_cnt} day(s))"
+        req_label = format_request_label(req_kind, payload.leave_type)
+        scope_info = f" ({days_cnt} day(s))"
         for dh in all_dept_heads:
             notif = models.Notification(
                 user_id=dh.id,
@@ -2416,15 +2399,6 @@ def review_leave_request(
     req_kind = resolve_request_kind(leave.leave_type, getattr(leave, "request_kind", None))
     new_status = "APPROVED" if payload.action == "APPROVE" else "REJECTED"
 
-    if new_status == "APPROVED" and req_kind == "USE_BANKED_HOURS":
-        needed_hours = float(leave.hours or ((leave.days_count or 1) * 8.0))
-        bal = compute_makeup_balance(leave.user_id, db, exclude_request_id=leave.id)
-        if bal["approved_available_hours"] < needed_hours:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Cannot approve: employee only has {bal['approved_available_hours']:g} banked Make-Up Duty hour(s) available (requires {needed_hours:g}h).",
-            )
-
     leave.status = new_status
     leave.reviewed_by_id = current_user.id
     leave.review_notes = payload.review_notes
@@ -2432,15 +2406,7 @@ def review_leave_request(
     db.commit()
 
     # Notify employee
-    req_label = (
-        "Make-Up Duty Request"
-        if req_kind == "MAKEUP_DUTY"
-        else "Banked Hours Offset"
-        if req_kind == "USE_BANKED_HOURS"
-        else "Official Business (OB) Slip"
-        if req_kind == "OFFICIAL_BUSINESS"
-        else "Time & Shift Request"
-    )
+    req_label = format_request_label(req_kind, leave.leave_type)
     status_label = "Approved" if new_status == "APPROVED" else "Disapproved"
     date_span = f"{leave.start_date}" if leave.start_date == leave.end_date else f"{leave.start_date} to {leave.end_date}"
     notif = models.Notification(

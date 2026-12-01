@@ -7,10 +7,10 @@ from typing import List, Union
 
 class Settings(BaseSettings):
     APP_NAME: str = "PerformaCOS Backend API"
-    APP_VERSION: str = "1.1.3"
-    MOBILE_LATEST_VERSION: str = "1.1.3"
-    MOBILE_LATEST_BUILD: int = 9
-    MOBILE_RELEASE_NOTES: str = "Split emergency contacts, Arrived/Left labels, faded Lost Signal map markers, contract assignment emails, and silent overnight status."
+    APP_VERSION: str = "1.1.4"
+    MOBILE_LATEST_VERSION: str = "1.1.4"
+    MOBILE_LATEST_BUILD: int = 10
+    MOBILE_RELEASE_NOTES: str = "Replaced Accreditation/Make-Up Duty with Sick, Vacation, Emergency Leave & Official Business filing + AI Summarization support."
     MOBILE_APK_URL: str = ""
     DEBUG: bool = True
     SQL_ECHO: bool = False

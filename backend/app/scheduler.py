@@ -217,7 +217,6 @@ def finalize_daily_campus_presence(db: Session) -> dict:
                 continue
 
         final_ts = log.last_seen_at or log.time_in
-        shift = get_user_shift_schedule(user, db)
         log.time_out = final_ts
         log.presence_state = "off_campus"
         log.last_latitude = None
@@ -226,7 +225,6 @@ def finalize_daily_campus_presence(db: Session) -> dict:
         log.undertime_minutes = 0
         if log.is_overtime and log.time_in and final_ts:
             log.overtime_hours = max(0.0, round((final_ts - log.time_in).total_seconds() / 3600.0, 2))
-        credit_makeup_duty_on_timeout(log, final_ts, shift, db)
         finalized_count += 1
 
     if finalized_count > 0:

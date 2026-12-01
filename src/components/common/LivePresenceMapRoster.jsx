@@ -560,7 +560,7 @@ export default function LivePresenceMapRoster({
                 <option value="ON_CAMPUS">On Campus Now</option>
                 <option value="OFF_CAMPUS">Off Campus</option>
                 <option value="STALE">Lost Signal (&gt;20m)</option>
-                <option value="EXCUSED">OB / Offset / Make-Up</option>
+                <option value="EXCUSED">On Leave / Official Business</option>
                 <option value="PENDING">Not Yet Detected</option>
               </select>
             </div>
