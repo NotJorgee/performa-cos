@@ -21,6 +21,9 @@ from ..auth import (
     hash_token,
     validate_password_complexity,
     resolve_onboarding_department_id,
+    normalize_person_name,
+    normalize_middle_initial,
+    assemble_full_name,
 )
 from ..email_service import send_otp_email, send_welcome_email, send_new_registration_hr_notice_email
 from ..id_generator import generate_evsu_employee_id
@@ -278,20 +281,33 @@ def register(
     contract_end_date = None
     total_contracts = 0
 
+    clean_first = normalize_person_name(payload.first_name) or None
+    clean_middle = normalize_middle_initial(payload.middle_initial) or None
+    clean_last = normalize_person_name(payload.last_name) or None
+    clean_full_name = (
+        normalize_person_name(payload.full_name)
+        if (payload.full_name or "").strip()
+        else assemble_full_name(
+            first_name=clean_first,
+            middle_initial=clean_middle,
+            last_name=clean_last,
+        )
+    )
+
     # 5. Generate employee ID using campus starting date
     emp_id = generate_evsu_employee_id(
         db=db,
-        full_name=payload.full_name,
+        full_name=clean_full_name,
         contract_start_date=starting_date,
-        first_name=payload.first_name,
-        middle_name=payload.middle_initial,
-        last_name=payload.last_name,
+        first_name=clean_first,
+        middle_name=clean_middle,
+        last_name=clean_last,
     )
 
     # 6. Create user
     new_user = models.UserAccount(
         employee_id_number=emp_id,
-        full_name=payload.full_name,
+        full_name=clean_full_name,
         email=payload.email,
         password_hash=hash_password(payload.password),
         role=role,

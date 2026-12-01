@@ -8,7 +8,7 @@ from sqlalchemy import text, func
 from .config import settings
 from .database import get_db, engine, Base, SessionLocal
 from . import models, schemas
-from .auth import get_current_user
+from .auth import get_current_user, normalize_existing_user_names
 from .storage_service import ensure_buckets_exist
 from .email_service import (
     send_renewal_intent_submitted_email,
@@ -96,8 +96,11 @@ async def startup_event():
     try:
         with SessionLocal() as db:
             seed_institutional_holidays(db)
+            normalized_count = normalize_existing_user_names(db)
+            if normalized_count:
+                print(f"[startup] Normalized {normalized_count} existing user full_name value(s) to Title Case.")
     except Exception as e:
-        print(f"[startup] Holiday seeding check: {e}")
+        print(f"[startup] Holiday seeding / name normalization check: {e}")
     try:
         with engine.connect() as conn:
             conn.execute(text("ALTER TABLE leave_request ADD COLUMN IF NOT EXISTS hours FLOAT;"))

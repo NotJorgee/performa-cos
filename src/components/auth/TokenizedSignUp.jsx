@@ -17,6 +17,8 @@ import {
   getTodayIsoDate as getTodayStr,
   evaluatePasswordComplexity,
   formatFullLegalName,
+  normalizePersonName,
+  normalizeMiddleInitial,
 } from '../../utils/onboardingHelpers';
 
 export { UNIVERSITY_TITLES };
@@ -164,9 +166,9 @@ export default function TokenizedSignUp({
     const agreed = isCos ? cosAgreed : adminAgreed;
     const tokenToUse = tokenInput.trim();
 
-    const firstName = (isCos ? cosFirstName : adminFirstName).trim();
-    const middleInitial = (isCos ? cosMiddleInitial : adminMiddleInitial).trim();
-    const lastName = (isCos ? cosLastName : adminLastName).trim();
+    const firstName = normalizePersonName(isCos ? cosFirstName : adminFirstName);
+    const middleInitial = normalizeMiddleInitial(isCos ? cosMiddleInitial : adminMiddleInitial);
+    const lastName = normalizePersonName(isCos ? cosLastName : adminLastName);
     const titlePrefix = isCos ? cosTitlePrefix : adminTitlePrefix;
     const startingDate = isCos ? cosStartingDate : adminStartingDate;
     const contractStartDate = isCos ? cosContractStartDate : null;
@@ -475,7 +477,11 @@ export default function TokenizedSignUp({
                       required
                       autoComplete="given-name"
                       value={cosFirstName}
-                      onChange={(e) => setCosFirstName(e.target.value)}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setCosFirstName(next.length - cosFirstName.length > 1 ? normalizePersonName(next) : next);
+                      }}
+                      onBlur={() => setCosFirstName((prev) => normalizePersonName(prev))}
                       placeholder="e.g. Maria"
                       style={{ padding: '8px 10px', fontSize: '12.5px' }}
                     />
@@ -505,7 +511,11 @@ export default function TokenizedSignUp({
                       required
                       autoComplete="family-name"
                       value={cosLastName}
-                      onChange={(e) => setCosLastName(e.target.value)}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setCosLastName(next.length - cosLastName.length > 1 ? normalizePersonName(next) : next);
+                      }}
+                      onBlur={() => setCosLastName((prev) => normalizePersonName(prev))}
                       placeholder="e.g. Dela Cruz"
                       style={{ padding: '8px 10px', fontSize: '12.5px' }}
                     />
@@ -746,7 +756,11 @@ export default function TokenizedSignUp({
                       required
                       autoComplete="given-name"
                       value={adminFirstName}
-                      onChange={(e) => setAdminFirstName(e.target.value)}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setAdminFirstName(next.length - adminFirstName.length > 1 ? normalizePersonName(next) : next);
+                      }}
+                      onBlur={() => setAdminFirstName((prev) => normalizePersonName(prev))}
                       placeholder="e.g. Roberto"
                       style={{ padding: '8px 10px', fontSize: '12.5px' }}
                     />
@@ -776,7 +790,11 @@ export default function TokenizedSignUp({
                       required
                       autoComplete="family-name"
                       value={adminLastName}
-                      onChange={(e) => setAdminLastName(e.target.value)}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setAdminLastName(next.length - adminLastName.length > 1 ? normalizePersonName(next) : next);
+                      }}
+                      onBlur={() => setAdminLastName((prev) => normalizePersonName(prev))}
                       placeholder="e.g. Del Rosario"
                       style={{ padding: '8px 10px', fontSize: '12.5px' }}
                     />

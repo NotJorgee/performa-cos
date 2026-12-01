@@ -64,3 +64,68 @@ int daysRemaining(String? endDate) {
 }
 
 String isoDate(DateTime d) => DateFormat('yyyy-MM-dd').format(d);
+
+const _titlePrefixTokens = {'engr', 'dr', 'prof', 'assoc', 'asst', 'instr', 'atty', 'arch'};
+const _suffixDotTokens = {'jr', 'sr'};
+final _romanSuffixRe = RegExp(r'^(?:ii|iii|iv|vi|vii|viii|ix|x)$', caseSensitive: false);
+final _letterRe = RegExp(r'[A-Za-zÀ-ÖØ-öø-ÿ]');
+
+String _titleCaseSegment(String segment) {
+  var seenAlpha = false;
+  final buf = StringBuffer();
+  for (final rune in segment.runes) {
+    final ch = String.fromCharCode(rune);
+    if (_letterRe.hasMatch(ch)) {
+      buf.write(seenAlpha ? ch.toLowerCase() : ch.toUpperCase());
+      seenAlpha = true;
+    } else {
+      buf.write(ch);
+    }
+  }
+  return buf.toString();
+}
+
+String _normalizeNameToken(String token) {
+  final hasDot = token.endsWith('.');
+  final core = token.replaceAll(RegExp(r'\.+$'), '');
+  final coreLower = core.toLowerCase();
+  if (core.isEmpty) return token;
+
+  if (_titlePrefixTokens.contains(coreLower)) {
+    return '${coreLower[0].toUpperCase()}${coreLower.substring(1)}${hasDot ? '.' : ''}';
+  }
+  if (_suffixDotTokens.contains(coreLower)) {
+    return '${coreLower[0].toUpperCase()}${coreLower.substring(1)}.';
+  }
+  if (_romanSuffixRe.hasMatch(coreLower)) {
+    return '${coreLower.toUpperCase()}${hasDot ? '.' : ''}';
+  }
+  if (core.length == 1 && _letterRe.hasMatch(core)) {
+    return '${core.toUpperCase()}${hasDot ? '.' : ''}';
+  }
+
+  final letters = _letterRe.allMatches(core).map((m) => m.group(0)!).toList();
+  final allUpper = letters.isNotEmpty && letters.every((ch) => ch == ch.toUpperCase() && ch != ch.toLowerCase());
+  final allLower = letters.isNotEmpty && letters.every((ch) => ch == ch.toLowerCase() && ch != ch.toUpperCase());
+
+  if (allUpper || allLower) {
+    final rebuilt = core.replaceAllMapped(RegExp(r"[^-']+"), (m) => _titleCaseSegment(m.group(0)!));
+    return '$rebuilt${hasDot ? '.' : ''}';
+  }
+  return token;
+}
+
+/// Normalize ALL-CAPS or all-lowercase person names (e.g. Google Autofill) to Title Case.
+String normalizePersonName(String value) {
+  final collapsed = value.trim().replaceAll(RegExp(r'\s+'), ' ');
+  if (collapsed.isEmpty) return '';
+  return collapsed.split(' ').map(_normalizeNameToken).join(' ');
+}
+
+/// Normalize a middle initial or middle-name fragment (without trailing dot).
+String normalizeMiddleInitial(String value) {
+  final cleaned = value.trim().replaceAll(RegExp(r'\s+'), ' ').replaceAll(RegExp(r'\.$'), '');
+  if (cleaned.isEmpty) return '';
+  if (cleaned.length == 1 && _letterRe.hasMatch(cleaned)) return cleaned.toUpperCase();
+  return normalizePersonName(cleaned);
+}

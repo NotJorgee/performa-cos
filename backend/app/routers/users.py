@@ -15,6 +15,8 @@ from ..auth import (
     verify_password,
     validate_password_complexity,
     resolve_onboarding_department_id,
+    normalize_person_name,
+    assemble_full_name,
 )
 from .auth import _add_six_months
 from ..email_service import send_welcome_email
@@ -103,15 +105,14 @@ def get_user_detail(
 
 
 def _assemble_full_name(payload: schemas.UserAccountCreate) -> str:
-    """Assemble full legal name from structured parts or fall back to payload.full_name."""
-    if payload.full_name and payload.full_name.strip():
-        return payload.full_name.strip()
-    prefix = f"{payload.title.strip()} " if payload.title and payload.title.strip() and payload.title.strip() != "None" else ""
-    first = (payload.first_name or "").strip()
-    middle = (payload.middle_initial or "").strip().rstrip(".")
-    middle_part = f"{middle}. " if middle else ""
-    last = (payload.last_name or "").strip()
-    return f"{prefix}{first} {middle_part}{last}".strip()
+    """Assemble and normalize full legal name from structured parts or fall back to payload.full_name."""
+    return assemble_full_name(
+        full_name=payload.full_name,
+        first_name=payload.first_name,
+        middle_initial=payload.middle_initial,
+        last_name=payload.last_name,
+        title=payload.title,
+    )
 
 
 @router.post("", response_model=schemas.UserAccountOut, status_code=status.HTTP_201_CREATED)
@@ -330,7 +331,7 @@ def admin_update_user(
             )
 
     if payload.full_name is not None:
-        user.full_name = payload.full_name
+        user.full_name = normalize_person_name(payload.full_name)
     if payload.email is not None:
         clean_new_email = payload.email.strip().lower()
         if clean_new_email:

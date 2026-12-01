@@ -23,6 +23,69 @@ export const getTodayIsoDate = () => {
   return `${y}-${m}-${d}`;
 };
 
+const TITLE_PREFIX_TOKENS = new Set(['engr', 'dr', 'prof', 'assoc', 'asst', 'instr', 'atty', 'arch']);
+const SUFFIX_DOT_TOKENS = new Set(['jr', 'sr']);
+const ROMAN_SUFFIX_RE = /^(?:ii|iii|iv|vi|vii|viii|ix|x)$/i;
+
+function titleCaseSegment(segment) {
+  let seenAlpha = false;
+  return Array.from(segment)
+    .map((ch) => {
+      if (/[a-zA-ZÀ-ÖØ-öø-ÿ]/.test(ch)) {
+        const next = seenAlpha ? ch.toLowerCase() : ch.toUpperCase();
+        seenAlpha = true;
+        return next;
+      }
+      return ch;
+    })
+    .join('');
+}
+
+function normalizeNameToken(token) {
+  const hasDot = token.endsWith('.');
+  const core = token.replace(/\.+$/, '');
+  const coreLower = core.toLowerCase();
+  if (!core) return token;
+
+  if (TITLE_PREFIX_TOKENS.has(coreLower)) {
+    return `${coreLower.charAt(0).toUpperCase()}${coreLower.slice(1)}${hasDot ? '.' : ''}`;
+  }
+  if (SUFFIX_DOT_TOKENS.has(coreLower)) {
+    return `${coreLower.charAt(0).toUpperCase()}${coreLower.slice(1)}.`;
+  }
+  if (ROMAN_SUFFIX_RE.test(coreLower)) {
+    return `${coreLower.toUpperCase()}${hasDot ? '.' : ''}`;
+  }
+  if (core.length === 1 && /[a-zA-Z]/.test(core)) {
+    return `${core.toUpperCase()}${hasDot ? '.' : ''}`;
+  }
+
+  const letters = core.match(/[a-zA-ZÀ-ÖØ-öø-ÿ]/g) || [];
+  const allUpper = letters.length > 0 && letters.every((ch) => ch === ch.toUpperCase() && ch !== ch.toLowerCase());
+  const allLower = letters.length > 0 && letters.every((ch) => ch === ch.toLowerCase() && ch !== ch.toUpperCase());
+
+  if (allUpper || allLower) {
+    const rebuilt = core.replace(/[^-']+/g, (seg) => titleCaseSegment(seg));
+    return `${rebuilt}${hasDot ? '.' : ''}`;
+  }
+  return token;
+}
+
+export function normalizePersonName(value = '') {
+  const collapsed = String(value || '').trim().replace(/\s+/g, ' ');
+  if (!collapsed) return '';
+  return collapsed.split(' ').map(normalizeNameToken).join(' ');
+}
+
+export function normalizeMiddleInitial(value = '') {
+  const cleaned = String(value || '').trim().replace(/\s+/g, ' ').replace(/\.$/, '');
+  if (!cleaned) return '';
+  if (cleaned.length === 1 && /[a-zA-Z]/.test(cleaned)) {
+    return cleaned.toUpperCase();
+  }
+  return normalizePersonName(cleaned);
+}
+
 export function formatFullLegalName({
   titlePrefix = 'None',
   firstName = '',
@@ -30,10 +93,10 @@ export function formatFullLegalName({
   lastName = '',
 }) {
   const prefix = titlePrefix && titlePrefix !== 'None' ? `${titlePrefix.trim()} ` : '';
-  const cleanFirst = (firstName || '').trim();
-  const cleanMiddle = (middleInitial || '').trim().replace(/\.$/, '');
+  const cleanFirst = normalizePersonName(firstName);
+  const cleanMiddle = normalizeMiddleInitial(middleInitial);
   const middlePart = cleanMiddle ? `${cleanMiddle}. ` : '';
-  const cleanLast = (lastName || '').trim();
+  const cleanLast = normalizePersonName(lastName);
   return `${prefix}${cleanFirst} ${middlePart}${cleanLast}`.replace(/\s+/g, ' ').trim();
 }
 

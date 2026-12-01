@@ -8,6 +8,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.database import Base
 from app import models
+from app.auth import assemble_full_name, normalize_existing_user_names, normalize_person_name
 from app.main import get_mobile_app_version
 from app.routers import attendance
 from app.scheduler import finalize_daily_campus_presence
@@ -195,10 +196,48 @@ class PresenceMonitoringTests(unittest.TestCase):
 
     def test_mobile_version_endpoint_fields(self):
         res = get_mobile_app_version()
-        self.assertEqual(res["latest_version"], "1.1.0")
-        self.assertEqual(res["latest_build"], 6)
+        self.assertEqual(res["latest_version"], "1.1.1")
+        self.assertEqual(res["latest_build"], 7)
         self.assertTrue(res["apk_url"].endswith("/downloads/PerformaCOS.apk"))
         self.assertNotIn("localhost", res["apk_url"])
+
+    def test_name_normalization_handles_google_autofill_caps_and_backfill(self):
+        self.assertEqual(normalize_person_name("JOHN PAUL T. BOBES"), "John Paul T. Bobes")
+        self.assertEqual(normalize_person_name("ROSE BELLE D. ESOLANA"), "Rose Belle D. Esolana")
+        self.assertEqual(normalize_person_name("juan dela cruz jr"), "Juan Dela Cruz Jr.")
+        self.assertEqual(normalize_person_name("PEDRO SANTOS-REYES III"), "Pedro Santos-Reyes III")
+        self.assertEqual(normalize_person_name("LIAM O'BRIEN"), "Liam O'Brien")
+        self.assertEqual(normalize_person_name("Ronald McDonald"), "Ronald McDonald")
+
+        self.assertEqual(
+            assemble_full_name(
+                first_name="JOHN PAUL",
+                middle_initial="t",
+                last_name="BOBES",
+                title="engr.",
+            ),
+            "Engr. John Paul T. Bobes",
+        )
+
+        # Startup backfill normalizes existing ALL-CAPS rows while leaving normal mixed-case untouched
+        caps_user = models.UserAccount(
+            employee_id_number="B11262026JPT",
+            full_name="JOHN PAUL T. BOBES",
+            email="johnpaul@evsu.edu.ph",
+            password_hash="x",
+            role="COS Employee",
+            department_id=1,
+            is_active=True,
+            is_archived=False,
+        )
+        self.db.add(caps_user)
+        self.db.commit()
+
+        updated = normalize_existing_user_names(self.db)
+        self.assertEqual(updated, 1)
+        self.db.refresh(caps_user)
+        self.assertEqual(caps_user.full_name, "John Paul T. Bobes")
+        self.assertEqual(normalize_existing_user_names(self.db), 0)
 
 
 if __name__ == "__main__":

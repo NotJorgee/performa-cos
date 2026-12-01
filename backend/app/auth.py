@@ -104,6 +104,114 @@ def validate_password_complexity(password: str) -> None:
         raise HTTPException(status_code=400, detail="Password must contain at least one special symbol.")
 
 
+_TITLE_PREFIX_TOKENS = {"engr", "dr", "prof", "assoc", "asst", "instr", "atty", "arch"}
+_SUFFIX_DOT_TOKENS = {"jr", "sr"}
+_ROMAN_SUFFIX_RE = re.compile(r"^(?:ii|iii|iv|vi|vii|viii|ix|x)$", re.IGNORECASE)
+
+
+def _title_case_segment(segment: str) -> str:
+    """Capitalize the first alphabetic character of a segment and lowercase the rest."""
+    chars = list(segment)
+    seen_alpha = False
+    for idx, ch in enumerate(chars):
+        if ch.isalpha():
+            chars[idx] = ch.upper() if not seen_alpha else ch.lower()
+            seen_alpha = True
+    return "".join(chars)
+
+
+def _normalize_name_token(token: str) -> str:
+    has_dot = token.endswith(".")
+    core = token.rstrip(".")
+    core_lower = core.lower()
+
+    if not core:
+        return token
+
+    if core_lower in _TITLE_PREFIX_TOKENS:
+        return core_lower.capitalize() + ("." if has_dot else "")
+
+    if core_lower in _SUFFIX_DOT_TOKENS:
+        return core_lower.capitalize() + "."
+
+    if _ROMAN_SUFFIX_RE.match(core_lower):
+        return core_lower.upper() + ("." if has_dot else "")
+
+    if len(core) == 1 and core.isalpha():
+        return core.upper() + ("." if has_dot else "")
+
+    alphas = [ch for ch in core if ch.isalpha()]
+    if alphas and (all(ch.isupper() for ch in alphas) or all(ch.islower() for ch in alphas)):
+        # Re-case hyphenated and apostrophe sub-parts while keeping intentional mixed-case (e.g. McDonald) intact.
+        rebuilt = re.sub(r"[^-']+", lambda m: _title_case_segment(m.group(0)), core)
+        return rebuilt + ("." if has_dot else "")
+
+    return token
+
+
+def normalize_person_name(value: Optional[str]) -> str:
+    """Normalize ALL-CAPS or all-lowercase person names to Title Case while preserving suffixes and initials."""
+    collapsed = " ".join((value or "").strip().split())
+    if not collapsed:
+        return ""
+    return " ".join(_normalize_name_token(tok) for tok in collapsed.split(" "))
+
+
+def normalize_middle_initial(value: Optional[str]) -> str:
+    """Normalize a middle initial or short middle name fragment (without trailing dot)."""
+    cleaned = " ".join((value or "").strip().split()).rstrip(".")
+    if not cleaned:
+        return ""
+    if len(cleaned) == 1 and cleaned.isalpha():
+        return cleaned.upper()
+    return normalize_person_name(cleaned)
+
+
+def assemble_full_name(
+    full_name: Optional[str] = None,
+    first_name: Optional[str] = None,
+    middle_initial: Optional[str] = None,
+    last_name: Optional[str] = None,
+    title: Optional[str] = None,
+) -> str:
+    """Assemble and normalize a full legal name from structured parts or full_name."""
+    clean_first = normalize_person_name(first_name)
+    clean_middle = normalize_middle_initial(middle_initial)
+    clean_last = normalize_person_name(last_name)
+
+    if clean_first and clean_last:
+        prefix = (
+            f"{normalize_person_name(title)} "
+            if title and title.strip() and title.strip().lower() != "none"
+            else ""
+        )
+        middle_part = f"{clean_middle}. " if clean_middle else ""
+        return " ".join(f"{prefix}{clean_first} {middle_part}{clean_last}".split())
+
+    return normalize_person_name(full_name)
+
+
+def normalize_existing_user_names(db: Session) -> int:
+    """Idempotently convert existing ALL-CAPS / all-lowercase UserAccount full_name values to Title Case."""
+    users = db.query(models.UserAccount).all()
+    updated = 0
+    for user in users:
+        if not user.full_name:
+            continue
+        alphas = [ch for ch in user.full_name if ch.isalpha()]
+        if len(alphas) < 2:
+            continue
+        if not (all(ch.isupper() for ch in alphas) or all(ch.islower() for ch in alphas)):
+            continue
+        normalized = normalize_person_name(user.full_name)
+        if normalized and normalized != user.full_name:
+            user.full_name = normalized
+            updated += 1
+    if updated:
+        db.commit()
+    return updated
+
+
 def resolve_onboarding_department_id(
     db: Session,
     role: str,

@@ -136,9 +136,9 @@ class _SignUpScreenState extends State<SignUpScreen> {
   Future<void> _submit() async {
     setState(() => _formError = null);
     final token = _token.trim();
-    final first = _first.text.trim();
-    final middle = _middle.text.trim();
-    final last = _last.text.trim();
+    final first = normalizePersonName(_first.text);
+    final middle = normalizeMiddleInitial(_middle.text);
+    final last = normalizePersonName(_last.text);
     final emailToUse = ((_tokenData?['email']?.toString() ?? '').trim().isNotEmpty
             ? _tokenData!['email'].toString()
             : _email.text)
@@ -360,6 +360,8 @@ class _SignUpScreenState extends State<SignUpScreen> {
                 TextField(
                   controller: _first,
                   textCapitalization: TextCapitalization.words,
+                  autofillHints: const [AutofillHints.givenName],
+                  onEditingComplete: () => _first.text = normalizePersonName(_first.text),
                   decoration: const InputDecoration(hintText: 'e.g. Maria'),
                 ),
               ]),
@@ -386,6 +388,8 @@ class _SignUpScreenState extends State<SignUpScreen> {
                 TextField(
                   controller: _last,
                   textCapitalization: TextCapitalization.words,
+                  autofillHints: const [AutofillHints.familyName],
+                  onEditingComplete: () => _last.text = normalizePersonName(_last.text),
                   decoration: const InputDecoration(hintText: 'e.g. Dela Cruz'),
                 ),
               ]),
