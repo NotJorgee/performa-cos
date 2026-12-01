@@ -411,6 +411,10 @@ class AttendanceLog(Base):
     last_longitude = Column(Float, nullable=True)  # Live campus GPS; cleared on off-campus transition (RA 10173)
     last_accuracy = Column(Float, nullable=True)
     presence_source = Column(String(30), default="auto")  # 'auto' | 'manual'
+    duty_mode = Column(String(30), nullable=True)  # 'REGULAR' | 'OVERTIME' | 'FINISHING_SHIFT' | 'WEEKEND_HOLIDAY'
+    after_hours_reason = Column(Text, nullable=True)
+    evidence_photo_url = Column(String(500), nullable=True)
+    evidence_submitted_at = Column(DateTime, nullable=True)
     remarks = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
 

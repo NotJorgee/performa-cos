@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../config.dart';
 import '../services/api.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
@@ -255,6 +256,99 @@ class _RecordTile extends StatelessWidget {
             const SizedBox(width: 4),
             Expanded(child: MutedText('${r['geofence_site']}', size: 12)),
           ]),
+        ],
+        if (((r['after_hours_reason'] ?? '').toString().trim().isNotEmpty) ||
+            ((r['evidence_photo_url'] ?? '').toString().trim().isNotEmpty)) ...[
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFFBEB),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: const Color(0xFFFDE68A)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      r['duty_mode'] == 'WEEKEND_HOLIDAY' ? Icons.event_available_outlined : Icons.work_history_outlined,
+                      size: 14,
+                      color: AppColors.amber700,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        r['duty_mode'] == 'WEEKEND_HOLIDAY' ? 'Weekend / Holiday Duty Evidence' : 'Overtime Duty Evidence',
+                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppColors.amber700),
+                      ),
+                    ),
+                    if ((r['evidence_photo_url'] ?? '').toString().trim().isNotEmpty)
+                      GestureDetector(
+                        onTap: () {
+                          final raw = '${r['evidence_photo_url']}';
+                          final fullUrl = raw.startsWith('http') ? raw : '${AppConfig.baseUrl}$raw';
+                          showDialog<void>(
+                            context: context,
+                            builder: (ctx) => Dialog(
+                              clipBehavior: Clip.antiAlias,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+                                    child: Row(
+                                      children: [
+                                        const Expanded(
+                                          child: Text('After-Hours Photo Evidence',
+                                              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                                        ),
+                                        IconButton(
+                                          icon: const Icon(Icons.close),
+                                          onPressed: () => Navigator.of(ctx).pop(),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  ConstrainedBox(
+                                    constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.65),
+                                    child: InteractiveViewer(
+                                      child: Image.network(
+                                        fullUrl,
+                                        fit: BoxFit.contain,
+                                        errorBuilder: (_, _, _) => const Padding(
+                                          padding: EdgeInsets.all(24),
+                                          child: MutedText('Unable to load evidence photo.', align: TextAlign.center),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                        child: const Text(
+                          'View Photo',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.brand700,
+                            decoration: TextDecoration.underline,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                if ((r['after_hours_reason'] ?? '').toString().trim().isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text('${r['after_hours_reason']}', style: const TextStyle(fontSize: 12, color: AppColors.ink900)),
+                ],
+              ],
+            ),
+          ),
         ],
         const SizedBox(height: 4),
         const Divider(height: 1),

@@ -5,6 +5,8 @@ import {
   Download,
   MapPin,
   Building2,
+  Camera,
+  X,
 } from 'lucide-react';
 import api from '../../services/api';
 import Toast from './Toast';
@@ -31,6 +33,7 @@ export default function HistoricalAttendanceRoster({
 
   const getRosterCacheKey = (dateStr, dept) =>
     `hist_roster_${isHR ? 'hr' : (currentUser?.id || 'dh')}_${!isHR && departmentId ? departmentId : (dept || 'ALL')}_${dateStr}`;
+  const [selectedEvidence, setSelectedEvidence] = useState(null);
 
   const resolveSeededRoster = (dateStr, dept) => {
     const cached = getCachedData(getRosterCacheKey(dateStr, dept));
@@ -560,6 +563,33 @@ export default function HistoricalAttendanceRoster({
                       >
                         {sub.status}
                       </span>
+                      {sub.after_hours_reason && (
+                        <div style={{ marginTop: '4px', fontSize: '11px', color: 'var(--ink-700)', maxWidth: '220px' }}>
+                          {sub.after_hours_reason}
+                          {sub.evidence_photo_url && (
+                            <button
+                              type="button"
+                              onClick={() => setSelectedEvidence(sub)}
+                              style={{
+                                marginLeft: '6px',
+                                background: '#eff6ff',
+                                color: '#1d4ed8',
+                                border: '1px solid #bfdbfe',
+                                borderRadius: '4px',
+                                padding: '1px 6px',
+                                fontSize: '10.5px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '3px',
+                              }}
+                            >
+                              <Camera size={11} /> View Photo
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </td>
 
                     <td style={{ fontSize: '12.5px' }}>
@@ -629,6 +659,46 @@ export default function HistoricalAttendanceRoster({
         onClose={() => setSelectedPunchMap(null)}
         punchData={selectedPunchMap}
       />
+
+      {/* Read-Only Overtime / Weekend Duty Evidence Viewer */}
+      {selectedEvidence && (
+        <div
+          className="modal-overlay open"
+          style={{ zIndex: 1150 }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSelectedEvidence(null);
+          }}
+        >
+          <div className="modal-card" style={{ maxWidth: '520px', width: '92%' }}>
+            <div className="modal-header">
+              <div>
+                <div className="card-title" style={{ margin: 0 }}>
+                  {selectedEvidence.duty_mode === 'WEEKEND_HOLIDAY' ? 'Weekend / Holiday Duty Evidence' : 'Overtime Evidence'}
+                </div>
+                <div className="muted" style={{ fontSize: '12px', marginTop: '2px' }}>
+                  {selectedEvidence.name} &bull; {selectedEvidence.employee_id_number}
+                  {selectedEvidence.evidence_submitted_at ? ` • Logged ${selectedEvidence.evidence_submitted_at}` : ''}
+                </div>
+              </div>
+              <button type="button" className="modal-close" onClick={() => setSelectedEvidence(null)} aria-label="Close">
+                <X size={18} />
+              </button>
+            </div>
+            <div style={{ marginBottom: '12px', fontSize: '13px', color: 'var(--ink-800)', lineHeight: 1.5 }}>
+              <strong>Activity / Purpose:</strong> {selectedEvidence.after_hours_reason}
+            </div>
+            {selectedEvidence.evidence_photo_url && (
+              <div style={{ borderRadius: '8px', overflow: 'hidden', border: '1px solid var(--line)', background: '#f8fafc' }}>
+                <img
+                  src={selectedEvidence.evidence_photo_url}
+                  alt="Overtime / Weekend Duty Evidence"
+                  style={{ width: '100%', maxHeight: '360px', objectFit: 'contain', display: 'block' }}
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

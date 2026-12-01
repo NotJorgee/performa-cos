@@ -9,15 +9,21 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../utils/geofence.dart';
+import 'after_hours_service.dart';
 import 'api.dart';
 
 const _kCachedCampusesKey = 'presence_cached_campuses_v1';
 const _kCachedCampusesTsKey = 'presence_cached_campuses_ts_v1';
 const _kLastStateKey = 'presence_last_state_v1';
 const _kLastPingIsoKey = 'presence_last_ping_iso_v1';
+const _kLastPingLatKey = 'presence_last_ping_lat_v1';
+const _kLastPingLngKey = 'presence_last_ping_lng_v1';
 const _kMakeupDateKey = 'presence_makeup_date_v1';
+const _kActiveOvertimeDateKey = 'presence_active_overtime_date_v1';
+const _kWeekendDismissedDateKey = 'presence_weekend_dismissed_date_v1';
 const _kHolidaySuspendedDateKey = 'presence_holiday_suspended_date_v1';
 const _kContractInactiveKey = 'presence_contract_inactive_v1';
+const _kIsMaintenanceKey = 'presence_is_maintenance_v1';
 const _kLastNotifSignatureKey = 'presence_last_notif_sig_v1';
 
 Future<void> _setForegroundNoticeIfChanged(
@@ -33,12 +39,18 @@ Future<void> _setForegroundNoticeIfChanged(
   await service.setForegroundNotificationInfo(title: title, content: content);
 }
 
-const int monitorStartHourPht = 6;
-const int monitorEndHourPht = 18;
-const int monitorMakeupEndHourPht = 22;
-const Duration presenceCheckInterval = Duration(minutes: 5);
+const int monitorStartHourMaintPht = 6;
+const int monitorStartMinuteMaintPht = 45;
+const int monitorStartHourRegularPht = 7;
+const int monitorStartMinuteRegularPht = 45;
+const int monitorEndHourPht = 17;
+const int monitorEndMinutePht = 30;
+const int overtimePromptHourPht = 17;
+const int overtimePromptMinutePht = 15;
+const double movementDistanceFilterMeters = 30.0;
 const Duration insideCampusHeartbeat = Duration(minutes: 15);
 const Duration _heartbeatJitterMargin = Duration(seconds: 45);
+const Duration _minMovementPingGap = Duration(seconds: 45);
 
 bool get _isAndroidNative => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
@@ -47,40 +59,102 @@ DateTime currentPhtNow() => DateTime.now().toUtc().add(const Duration(hours: 8))
 String phtIsoDate(DateTime pht) =>
     '${pht.year.toString().padLeft(4, '0')}-${pht.month.toString().padLeft(2, '0')}-${pht.day.toString().padLeft(2, '0')}';
 
-/// Pure schedule check so unit tests and the background isolate share identical window rules.
+/// Shift-matched presence window:
+/// - Maintenance: starts at 6:45 AM PHT; Regular/Admin: starts at 7:45 AM PHT.
+/// - Non-OT weekdays stop at 5:30 PM PHT hard cap.
+/// - Confirmed Overtime or Weekend/Holiday Duty has no time cap and runs until campus exit.
 bool isWithinMonitoringWindow({
   required DateTime phtNow,
-  required bool hasApprovedMakeupToday,
   required bool isHolidaySuspendedToday,
   required bool contractInactive,
+  bool isMaintenance = false,
+  bool hasActiveOvertimeToday = false,
+  bool hasApprovedMakeupToday = false,
 }) {
   if (contractInactive) return false;
+  final hasExtendedDuty = hasActiveOvertimeToday || hasApprovedMakeupToday;
   final isWeekend = phtNow.weekday == DateTime.saturday || phtNow.weekday == DateTime.sunday;
-  if ((isWeekend || isHolidaySuspendedToday) && !hasApprovedMakeupToday) {
-    return false;
+  if (isWeekend || isHolidaySuspendedToday) {
+    return hasExtendedDuty;
   }
   final mins = phtNow.hour * 60 + phtNow.minute;
-  final startMins = monitorStartHourPht * 60;
-  final endMins = (hasApprovedMakeupToday ? monitorMakeupEndHourPht : monitorEndHourPht) * 60;
+  final startMins = isMaintenance
+      ? (monitorStartHourMaintPht * 60 + monitorStartMinuteMaintPht)
+      : (monitorStartHourRegularPht * 60 + monitorStartMinuteRegularPht);
+  if (hasExtendedDuty) {
+    return mins >= startMins;
+  }
+  const endMins = monitorEndHourPht * 60 + monitorEndMinutePht;
   return mins >= startMins && mins < endMins;
 }
 
-/// Pure network-saving diff decision:
-/// - Ping immediately on transitions (`off_campus <-> on_campus`, or initial campus entry).
-/// - Avoid pinging when untouched `not_detected -> off_campus` so off-campus mornings don't waste server calls.
-/// - Ping every 15 minutes while remaining inside campus boundaries (with a 45s jitter margin so 5m ticks never miss the 20m Lost Signal window).
+/// Daytime local standby on weekends/holidays so perimeter entry prompts the 2-step confirmation modal
+/// without creating attendance or uploading off-campus GPS coordinates.
+bool shouldWatchWeekendEntry({
+  required DateTime phtNow,
+  required bool isHolidaySuspendedToday,
+  required bool contractInactive,
+  required bool hasActiveOvertimeToday,
+  required bool hasDismissedWeekendToday,
+}) {
+  if (contractInactive || hasActiveOvertimeToday || hasDismissedWeekendToday) return false;
+  final isWeekend = phtNow.weekday == DateTime.saturday || phtNow.weekday == DateTime.sunday;
+  if (!isWeekend && !isHolidaySuspendedToday) return false;
+  final mins = phtNow.hour * 60 + phtNow.minute;
+  const startMins = monitorStartHourMaintPht * 60 + monitorStartMinuteMaintPht;
+  const endMins = monitorEndHourPht * 60 + monitorEndMinutePht;
+  return mins >= startMins && mins < endMins;
+}
+
+/// Fires the 5:15 PM Overtime prompt if an employee is still detected inside campus on a regular workday.
+bool shouldTriggerOvertimePrompt({
+  required DateTime phtNow,
+  required String currentState,
+  required bool isHolidaySuspendedToday,
+  required bool contractInactive,
+  required bool hasActiveOvertimeToday,
+  required bool alreadyAnsweredToday,
+}) {
+  if (contractInactive || hasActiveOvertimeToday || alreadyAnsweredToday) return false;
+  final isWeekend = phtNow.weekday == DateTime.saturday || phtNow.weekday == DateTime.sunday;
+  if (isWeekend || isHolidaySuspendedToday) return false;
+  if (currentState != 'on_campus') return false;
+  final mins = phtNow.hour * 60 + phtNow.minute;
+  const promptMins = overtimePromptHourPht * 60 + overtimePromptMinutePht;
+  const cutoffMins = monitorEndHourPht * 60 + monitorEndMinutePht;
+  return mins >= promptMins && mins < cutoffMins;
+}
+
+/// Movement-first & battery-friendly ping diff:
+/// - Immediate ping on entry (`off_campus -> on_campus`) or exit (`on_campus -> off_campus`).
+/// - Skip pinging when untouched `not_detected -> off_campus`.
+/// - Ping immediately inside campus if employee moved >= 30m since last ping (debounced by 45s).
+/// - Ping every 15 minutes when stationary inside campus so Lost Signal stays green.
 bool shouldDispatchPresencePing({
   required String previousState,
   required String nextState,
   required DateTime? lastPingUtc,
   required DateTime nowUtc,
+  double? lastPingLat,
+  double? lastPingLng,
+  double? currentLat,
+  double? currentLng,
 }) {
   if (nextState == 'on_campus') {
     if (previousState != 'on_campus') return true;
     if (lastPingUtc == null) return true;
-    return nowUtc.difference(lastPingUtc) >= (insideCampusHeartbeat - _heartbeatJitterMargin);
+    final elapsed = nowUtc.difference(lastPingUtc);
+    if (elapsed >= (insideCampusHeartbeat - _heartbeatJitterMargin)) return true;
+    if (elapsed >= _minMovementPingGap &&
+        lastPingLat != null &&
+        lastPingLng != null &&
+        currentLat != null &&
+        currentLng != null) {
+      final moved = haversineMeters(lastPingLat, lastPingLng, currentLat, currentLng);
+      if (moved >= movementDistanceFilterMeters) return true;
+    }
+    return false;
   }
-  // Exited campus after previously being detected on campus -> transition ping (wipes live GPS on backend)
   return previousState == 'on_campus';
 }
 
@@ -142,7 +216,25 @@ Future<Position?> _acquireBackgroundPosition() async {
   }
 }
 
-Future<void> _executeBackgroundCheck(ServiceInstance service) async {
+Future<Position?> _acquireHighAccuracyRecheck() async {
+  try {
+    return await Geolocator.getCurrentPosition(
+      locationSettings: const LocationSettings(
+        accuracy: LocationAccuracy.high,
+        timeLimit: Duration(seconds: 6),
+      ),
+    );
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Evaluates geofence state for [streamPos] (or acquires a fresh fix).
+/// Returns `true` if background tracking stream should stay active, `false` if outside duty hours or completed OT exit.
+Future<bool> _executeBackgroundCheck(
+  ServiceInstance service, {
+  Position? streamPos,
+}) async {
   final prefs = await SharedPreferences.getInstance();
   await prefs.reload();
   await Api.instance.loadSession();
@@ -152,34 +244,50 @@ Future<void> _executeBackgroundCheck(ServiceInstance service) async {
     if (service is AndroidServiceInstance) {
       await service.stopSelf();
     }
-    return;
+    return false;
   }
 
   final pht = currentPhtNow();
   final todayIso = phtIsoDate(pht);
-  final hasMakeup = prefs.getString(_kMakeupDateKey) == todayIso;
+  final isMaintenance = prefs.getBool(_kIsMaintenanceKey) ?? false;
+  final hasActiveOvertime = prefs.getString(_kActiveOvertimeDateKey) == todayIso ||
+      prefs.getString(_kMakeupDateKey) == todayIso;
+  final hasDismissedWeekend = prefs.getString(_kWeekendDismissedDateKey) == todayIso;
   final isHolidaySuspended = prefs.getString(_kHolidaySuspendedDateKey) == todayIso;
   final contractInactive = prefs.getBool(_kContractInactiveKey) ?? false;
+  final alreadyAnsweredToday = prefs.getString(kAfterHoursAnsweredDateKey) == todayIso;
 
-  if (!isWithinMonitoringWindow(
+  final inActiveWindow = isWithinMonitoringWindow(
     phtNow: pht,
-    hasApprovedMakeupToday: hasMakeup,
+    hasActiveOvertimeToday: hasActiveOvertime,
     isHolidaySuspendedToday: isHolidaySuspended,
     contractInactive: contractInactive,
-  )) {
+    isMaintenance: isMaintenance,
+  );
+  final inWeekendWatch = shouldWatchWeekendEntry(
+    phtNow: pht,
+    isHolidaySuspendedToday: isHolidaySuspended,
+    contractInactive: contractInactive,
+    hasActiveOvertimeToday: hasActiveOvertime,
+    hasDismissedWeekendToday: hasDismissedWeekend,
+  );
+
+  if (!inActiveWindow && !inWeekendWatch) {
     final prevState = prefs.getString(_kLastStateKey) ?? 'not_detected';
     if (prevState == 'on_campus') {
       await prefs.setString(_kLastStateKey, 'off_campus');
     }
+    await prefs.remove(_kLastPingLatKey);
+    await prefs.remove(_kLastPingLngKey);
     await _setForegroundNoticeIfChanged(
       service,
       prefs,
       title: 'Performa-COS Presence Monitor',
       content: contractInactive
           ? 'Off duty — inactive COS contract term'
-          : 'Off duty — paused until next workday',
+          : 'Off duty — paused until next shift',
     );
-    return;
+    return false;
   }
 
   final locationOn = await Geolocator.isLocationServiceEnabled();
@@ -195,48 +303,153 @@ Future<void> _executeBackgroundCheck(ServiceInstance service) async {
           ? 'Turn on device GPS so campus presence can be verified'
           : 'Grant Always Allow location permission inside the app',
     );
-    return;
+    return true;
   }
 
-  // Acquire GPS position and cached geofences in parallel so indoor Wi-Fi fixes & custom polygons resolve fast
-  final results = await Future.wait<dynamic>([
-    _acquireBackgroundPosition(),
-    _loadCachedCampuses(prefs),
-  ]);
-  final pos = results[0] as Position?;
-  final campuses = results[1] as List<Campus>;
+  late final Position? pos0;
+  late final List<Campus> campuses;
+  if (streamPos != null) {
+    pos0 = streamPos;
+    campuses = await _loadCachedCampuses(prefs);
+  } else {
+    final results = await Future.wait<dynamic>([
+      _acquireBackgroundPosition(),
+      _loadCachedCampuses(prefs),
+    ]);
+    pos0 = results[0] as Position?;
+    campuses = results[1] as List<Campus>;
+  }
 
-  if (pos == null) return;
-
-  final geo = verifyCoordinatesAgainstCampuses(pos.latitude, pos.longitude, campuses);
-  final nextState = geo.isValid ? 'on_campus' : 'off_campus';
+  if (pos0 == null) return true;
+  var pos = pos0;
+  var geo = verifyCoordinatesAgainstCampuses(pos.latitude, pos.longitude, campuses);
   final prevState = prefs.getString(_kLastStateKey) ?? 'not_detected';
+
+  // Anti-flicker guard: confirm apparent exits with a fast high-accuracy fix before stamping Left
+  if (!geo.isValid && prevState == 'on_campus' && inActiveWindow) {
+    final confirmedPos = await _acquireHighAccuracyRecheck();
+    if (confirmedPos != null) {
+      pos = confirmedPos;
+      geo = verifyCoordinatesAgainstCampuses(
+        confirmedPos.latitude,
+        confirmedPos.longitude,
+        campuses,
+      );
+    }
+  }
+
+  // Weekend / Suspended Holiday daytime standby: zero backend pings, local 2-step prompt only
+  if (inWeekendWatch && !inActiveWindow) {
+    if (geo.isValid) {
+      await AfterHoursService.instance.triggerLocalPrompt(
+        dateIso: todayIso,
+        type: 'weekend_holiday',
+        siteName: geo.verifiedCampus?.name ?? 'EVSU Campus',
+        detectedAtIso: pht.toIso8601String(),
+        latitude: pos.latitude,
+        longitude: pos.longitude,
+        accuracy: pos.accuracy,
+      );
+      await _setForegroundNoticeIfChanged(
+        service,
+        prefs,
+        title: 'Weekend / Holiday Campus Entry',
+        content: 'Tap notification to confirm duty or dismiss',
+      );
+    } else {
+      await _setForegroundNoticeIfChanged(
+        service,
+        prefs,
+        title: 'Performa-COS Presence Monitor',
+        content: 'Weekend / Holiday — Standby (Off Campus)',
+      );
+    }
+    return true;
+  }
+
+  final nextState = geo.isValid ? 'on_campus' : 'off_campus';
   final lastPingStr = prefs.getString(_kLastPingIsoKey);
   final lastPingUtc = lastPingStr != null ? DateTime.tryParse(lastPingStr) : null;
+  final lastLat = prefs.getDouble(_kLastPingLatKey);
+  final lastLng = prefs.getDouble(_kLastPingLngKey);
   final nowUtc = DateTime.now().toUtc();
 
+  var effectiveState = prevState;
   if (shouldDispatchPresencePing(
     previousState: prevState,
     nextState: nextState,
     lastPingUtc: lastPingUtc,
     nowUtc: nowUtc,
+    lastPingLat: lastLat,
+    lastPingLng: lastLng,
+    currentLat: pos.latitude,
+    currentLng: pos.longitude,
   )) {
     try {
-      await Api.instance.presencePing(
+      final resp = await Api.instance.presencePing(
         pos.latitude,
         pos.longitude,
         accuracy: pos.accuracy,
         source: 'auto',
       );
+      effectiveState = nextState;
       await prefs.setString(_kLastStateKey, nextState);
       await prefs.setString(_kLastPingIsoKey, nowUtc.toIso8601String());
+      if (nextState == 'on_campus') {
+        await prefs.setDouble(_kLastPingLatKey, pos.latitude);
+        await prefs.setDouble(_kLastPingLngKey, pos.longitude);
+      } else {
+        await prefs.remove(_kLastPingLatKey);
+        await prefs.remove(_kLastPingLngKey);
+      }
+      final dutyCompleted = resp['duty_completed'] == true;
       service.invoke('presenceUpdated', {
         'presence_state': nextState,
         'geofence_site': geo.verifiedCampus?.name,
+        'duty_completed': dutyCompleted,
       });
+
+      if (dutyCompleted) {
+        await prefs.remove(_kActiveOvertimeDateKey);
+        await prefs.remove(_kMakeupDateKey);
+        final isWeekendOrHoliday =
+            pht.weekday == DateTime.saturday || pht.weekday == DateTime.sunday || isHolidaySuspended;
+        if (isWeekendOrHoliday) {
+          await prefs.setString(_kWeekendDismissedDateKey, todayIso);
+        }
+        await _setForegroundNoticeIfChanged(
+          service,
+          prefs,
+          title: 'Performa-COS Duty Completed',
+          content: 'Left EVSU campus — tracking paused until next shift',
+        );
+        return false;
+      }
     } catch (_) {
-      // Retain previous state so transition retries cleanly on the next 5-minute check
+      // Retain previous state so transition retries cleanly on next movement/heartbeat
     }
+  } else if (nextState == 'on_campus') {
+    effectiveState = 'on_campus';
+  }
+
+  // Weekday 5:15 PM Overtime notification if still inside campus without answered prompt
+  if (shouldTriggerOvertimePrompt(
+    phtNow: pht,
+    currentState: effectiveState,
+    isHolidaySuspendedToday: isHolidaySuspended,
+    contractInactive: contractInactive,
+    hasActiveOvertimeToday: hasActiveOvertime,
+    alreadyAnsweredToday: alreadyAnsweredToday,
+  )) {
+    await AfterHoursService.instance.triggerLocalPrompt(
+      dateIso: todayIso,
+      type: 'overtime',
+      siteName: geo.verifiedCampus?.name ?? 'EVSU Campus',
+      detectedAtIso: pht.toIso8601String(),
+      latitude: pos.latitude,
+      longitude: pos.longitude,
+      accuracy: pos.accuracy,
+    );
   }
 
   final siteLabel = geo.verifiedCampus?.name ?? 'EVSU Campus';
@@ -245,9 +458,10 @@ Future<void> _executeBackgroundCheck(ServiceInstance service) async {
     prefs,
     title: 'Performa-COS Presence Monitor Active',
     content: geo.isValid
-        ? 'On Campus ($siteLabel)'
+        ? (hasActiveOvertime ? 'Overtime / Extended Duty ($siteLabel)' : 'On Campus ($siteLabel)')
         : 'Off Campus · RA 10173 Privacy Guard Active',
   );
+  return true;
 }
 
 @pragma('vm:entry-point')
@@ -256,32 +470,129 @@ Future<void> onPresenceServiceStart(ServiceInstance service) async {
   final prefs = await SharedPreferences.getInstance();
   await prefs.remove(_kLastNotifSignatureKey);
 
-  Timer? periodic;
+  StreamSubscription<Position>? posSub;
+  Timer? boundaryTimer;
   bool checking = false;
+  bool offDutyNoticeApplied = false;
 
-  Future<void> runTick() async {
+  Future<void> stopPositionStream() async {
+    await posSub?.cancel();
+    posSub = null;
+  }
+
+  Future<void> runCheck({Position? streamPos}) async {
     if (checking) return;
     checking = true;
     try {
-      await _executeBackgroundCheck(service);
+      final keepStreaming = await _executeBackgroundCheck(service, streamPos: streamPos);
+      if (!keepStreaming) {
+        offDutyNoticeApplied = true;
+        await stopPositionStream();
+      } else {
+        offDutyNoticeApplied = false;
+      }
     } finally {
       checking = false;
     }
   }
 
+  Future<void> ensureMovementStreamStarted() async {
+    if (posSub != null) return;
+    final locationOn = await Geolocator.isLocationServiceEnabled();
+    final perm = await Geolocator.checkPermission();
+    if (!locationOn ||
+        perm == LocationPermission.denied ||
+        perm == LocationPermission.deniedForever) {
+      return;
+    }
+    posSub = Geolocator.getPositionStream(
+      locationSettings: AndroidSettings(
+        accuracy: LocationAccuracy.medium,
+        distanceFilter: movementDistanceFilterMeters.toInt(),
+        intervalDuration: const Duration(seconds: 30),
+      ),
+    ).listen(
+      (pos) => unawaited(runCheck(streamPos: pos)),
+      onError: (_) {},
+    );
+  }
+
+  Future<void> syncScheduleAndTick({bool forceCheck = false}) async {
+    await prefs.reload();
+    final pht = currentPhtNow();
+    final todayIso = phtIsoDate(pht);
+    final isMaintenance = prefs.getBool(_kIsMaintenanceKey) ?? false;
+    final hasActiveOvertime = prefs.getString(_kActiveOvertimeDateKey) == todayIso ||
+        prefs.getString(_kMakeupDateKey) == todayIso;
+    final hasDismissedWeekend = prefs.getString(_kWeekendDismissedDateKey) == todayIso;
+    final isHolidaySuspended = prefs.getString(_kHolidaySuspendedDateKey) == todayIso;
+    final contractInactive = prefs.getBool(_kContractInactiveKey) ?? false;
+    final alreadyAnsweredToday = prefs.getString(kAfterHoursAnsweredDateKey) == todayIso;
+
+    final inActive = isWithinMonitoringWindow(
+      phtNow: pht,
+      hasActiveOvertimeToday: hasActiveOvertime,
+      isHolidaySuspendedToday: isHolidaySuspended,
+      contractInactive: contractInactive,
+      isMaintenance: isMaintenance,
+    );
+    final inWeekend = shouldWatchWeekendEntry(
+      phtNow: pht,
+      isHolidaySuspendedToday: isHolidaySuspended,
+      contractInactive: contractInactive,
+      hasActiveOvertimeToday: hasActiveOvertime,
+      hasDismissedWeekendToday: hasDismissedWeekend,
+    );
+
+    if (!inActive && !inWeekend) {
+      await stopPositionStream();
+      if (!offDutyNoticeApplied || forceCheck) {
+        await runCheck();
+      }
+      return;
+    }
+
+    final justOpenedStream = posSub == null;
+    await ensureMovementStreamStarted();
+
+    if (forceCheck || justOpenedStream) {
+      await runCheck();
+      return;
+    }
+
+    // Stationary 15-minute keep-alive + 5:15 PM Overtime prompt trigger even if distanceFilter=30m has not fired
+    final lastState = prefs.getString(_kLastStateKey) ?? 'not_detected';
+    final lastPingUtc = DateTime.tryParse(prefs.getString(_kLastPingIsoKey) ?? '');
+    final nowUtc = DateTime.now().toUtc();
+    final heartbeatDue = lastState == 'on_campus' &&
+        (lastPingUtc == null ||
+            nowUtc.difference(lastPingUtc) >= (insideCampusHeartbeat - _heartbeatJitterMargin));
+    final otPromptDue = shouldTriggerOvertimePrompt(
+      phtNow: pht,
+      currentState: lastState,
+      isHolidaySuspendedToday: isHolidaySuspended,
+      contractInactive: contractInactive,
+      hasActiveOvertimeToday: hasActiveOvertime,
+      alreadyAnsweredToday: alreadyAnsweredToday,
+    );
+    if (heartbeatDue || otPromptDue) {
+      await runCheck();
+    }
+  }
+
   service.on('stopService').listen((_) async {
-    periodic?.cancel();
+    boundaryTimer?.cancel();
+    await stopPositionStream();
     await service.stopSelf();
   });
 
   service.on('checkNow').listen((_) {
-    unawaited(runTick());
+    unawaited(syncScheduleAndTick(forceCheck: true));
   });
 
-  // Immediate check shortly after start, then every 5 minutes
-  unawaited(runTick());
-  periodic = Timer.periodic(presenceCheckInterval, (_) {
-    unawaited(runTick());
+  unawaited(syncScheduleAndTick(forceCheck: true));
+  boundaryTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+    unawaited(syncScheduleAndTick());
   });
 }
 
@@ -325,7 +636,7 @@ class PresenceService {
         autoStartOnBoot: true,
         isForegroundMode: true,
         initialNotificationTitle: 'Performa-COS Presence Monitor',
-        initialNotificationContent: 'Monitoring campus presence (6:00 AM – 6:00 PM PHT)',
+        initialNotificationContent: 'Movement-aware campus monitoring (Shift start – 5:30 PM PHT)',
         foregroundServiceNotificationId: 8814,
         foregroundServiceTypes: [AndroidForegroundType.location],
       ),
@@ -338,6 +649,27 @@ class PresenceService {
     if (today == null) return;
     final prefs = await SharedPreferences.getInstance();
     final todayIso = phtIsoDate(currentPhtNow());
+
+    final shiftMap = today['shift'] is Map ? Map<String, dynamic>.from(today['shift'] as Map) : null;
+    final isMaint = (shiftMap?['shift_type'] ?? '').toString().toUpperCase() == 'MAINTENANCE';
+    await prefs.setBool(_kIsMaintenanceKey, isMaint);
+
+    final monWin = today['monitoring_window'] is Map
+        ? Map<String, dynamic>.from(today['monitoring_window'] as Map)
+        : null;
+    final dutyMode = (today['duty_mode'] ?? monWin?['duty_mode'] ?? '').toString().toUpperCase();
+    final timedOut = today['has_timed_out'] == true;
+    final activeOt = !timedOut &&
+        (monWin?['has_active_overtime'] == true ||
+            dutyMode == 'OVERTIME' ||
+            dutyMode == 'WEEKEND_HOLIDAY');
+
+    if (activeOt) {
+      await prefs.setString(_kActiveOvertimeDateKey, todayIso);
+    } else if (prefs.getString(_kActiveOvertimeDateKey) == todayIso) {
+      await prefs.remove(_kActiveOvertimeDateKey);
+    }
+
     if (today['has_approved_makeup_duty'] == true) {
       await prefs.setString(_kMakeupDateKey, todayIso);
     } else if (prefs.getString(_kMakeupDateKey) == todayIso) {
@@ -356,6 +688,25 @@ class PresenceService {
     }
   }
 
+  Future<void> activateOvertimeTrackingToday(String todayIso) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kActiveOvertimeDateKey, todayIso);
+    await prefs.setString(_kLastStateKey, 'on_campus');
+    if (_isAndroidNative) {
+      final service = FlutterBackgroundService();
+      if (await service.isRunning()) {
+        service.invoke('checkNow');
+      } else {
+        await startIfEligible(triggerCheckIfRunning: true);
+      }
+    }
+  }
+
+  Future<void> recordWeekendDismissedToday(String todayIso) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kWeekendDismissedDateKey, todayIso);
+  }
+
   Future<void> recordManualPingOutcome(Map<String, dynamic> pingResponse) async {
     final prefs = await SharedPreferences.getInstance();
     final stateStr = (pingResponse['presence_state'] ?? '').toString();
@@ -363,6 +714,14 @@ class PresenceService {
       await prefs.setString(_kLastStateKey, stateStr);
     }
     await prefs.setString(_kLastPingIsoKey, DateTime.now().toUtc().toIso8601String());
+    if (stateStr != 'on_campus') {
+      await prefs.remove(_kLastPingLatKey);
+      await prefs.remove(_kLastPingLngKey);
+    }
+    if (pingResponse['duty_completed'] == true) {
+      await prefs.remove(_kActiveOvertimeDateKey);
+      await prefs.remove(_kMakeupDateKey);
+    }
   }
 
   Future<PresencePermissionStatus> checkPermissions() async {
@@ -433,5 +792,8 @@ class PresenceService {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kLastStateKey);
     await prefs.remove(_kLastPingIsoKey);
+    await prefs.remove(_kLastPingLatKey);
+    await prefs.remove(_kLastPingLngKey);
+    await prefs.remove(_kActiveOvertimeDateKey);
   }
 }

@@ -3,12 +3,15 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import '../config.dart';
+import '../services/after_hours_service.dart';
 import '../services/api.dart';
 import '../services/presence_service.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import '../utils/format.dart';
 import '../utils/location.dart';
+import '../widgets/after_hours_dialog.dart';
 import '../widgets/app_shell.dart';
 import '../widgets/common.dart';
 import '../widgets/confirm_dialog.dart';
@@ -222,6 +225,78 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     }
   }
 
+  Future<void> _openWeekendDutyPrompt() async {
+    double? lat;
+    double? lng;
+    double? acc;
+    try {
+      final fix = await getCurrentLocation().timeout(const Duration(seconds: 7));
+      lat = fix.latitude;
+      lng = fix.longitude;
+      acc = fix.accuracy;
+    } catch (_) {}
+
+    if (!mounted) return;
+    final phtNow = currentPhtNow();
+    final saved = await showAfterHoursPromptDialog(
+      context,
+      prompt: AfterHoursPromptData(
+        dateIso: phtIsoDate(phtNow),
+        type: 'weekend_holiday',
+        siteName: (_today?['geofence_site'] ?? 'EVSU Campus').toString(),
+        detectedAtIso: phtNow.toIso8601String(),
+        latitude: lat,
+        longitude: lng,
+        accuracy: acc,
+      ),
+    );
+    if (saved && mounted) {
+      for (final p in ['emp_att_today_', 'emp_dtr_', 'dtr_logs_', 'emp_dashboard_metrics_']) {
+        _state.invalidateCache(p);
+      }
+      await _loadToday();
+    }
+  }
+
+  void _showEvidencePhotoDialog(String rawUrl, String title) {
+    final fullUrl = rawUrl.startsWith('http') ? rawUrl : '${AppConfig.baseUrl}$rawUrl';
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+              child: Row(
+                children: [
+                  Expanded(child: Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15))),
+                  IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.of(ctx).pop()),
+                ],
+              ),
+            ),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.65),
+              child: InteractiveViewer(
+                child: Image.network(
+                  fullUrl,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, _, _) => const Padding(
+                    padding: EdgeInsets.all(24),
+                    child: MutedText('Unable to load evidence photo.', align: TextAlign.center),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _pickDate(bool start) async {
     final phtNow = DateTime.now().toUtc().add(const Duration(hours: 8));
     final firstBound = DateTime(phtNow.year, phtNow.month, phtNow.day).subtract(const Duration(days: 30));
@@ -319,10 +394,16 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     final status = t?['status']?.toString();
     final presenceState = (t?['presence_state'] ?? 'not_detected').toString();
     final onLeave = t?['on_approved_leave'] == true;
-    final hasApprovedMakeup = t?['has_approved_makeup_duty'] == true;
     final monWin = (t?['monitoring_window'] is Map) ? Map<String, dynamic>.from(t!['monitoring_window'] as Map) : null;
-    final windowLabel = (monWin?['window_label'] ?? (hasApprovedMakeup ? '6:00 AM – 10:00 PM' : '6:00 AM – 6:00 PM')).toString();
+    final shiftInfo = (t?['shift'] is Map) ? Map<String, dynamic>.from(t!['shift'] as Map) : null;
+    final defaultWindow = (shiftInfo?['monitor_window'] ?? '7:45 AM – 5:30 PM').toString();
+    final windowLabel = (monWin?['window_label'] ?? defaultWindow).toString();
     final monitorActiveNow = monWin?['is_active'] == true;
+    final dutyMode = (t?['duty_mode'] ?? monWin?['duty_mode'] ?? '').toString();
+    final isWeekendOrHoliday = t?['is_weekend'] == true || t?['is_work_suspended'] == true;
+    final hasExtendedDuty = dutyMode == 'OVERTIME' || dutyMode == 'WEEKEND_HOLIDAY';
+    final afterHoursReason = (t?['after_hours_reason'] ?? '').toString().trim();
+    final evidencePhotoUrl = (t?['evidence_photo_url'] ?? '').toString().trim();
     final displayPresenceBadge = onLeave
         ? (status ?? 'EXCUSED')
         : presenceState == 'on_campus'
@@ -380,7 +461,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
               ),
               const SizedBox(height: 6),
               const MutedText(
-                'Grant "Allow all the time" location access and Unrestricted background battery so campus presence keeps running even when cleared from Recent Apps (6:00 AM – 6:00 PM PHT).',
+                'Grant "Allow all the time" location access and Unrestricted background battery so campus presence tracks your movement cleanly during your shift window (until 5:30 PM PHT or campus exit).',
                 size: 12.5,
               ),
               const SizedBox(height: 10),
@@ -413,7 +494,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
           Text.rich(TextSpan(children: [
             const TextSpan(text: 'Monitor Window: ', style: TextStyle(color: AppColors.ink700, fontSize: 13.5)),
             TextSpan(
-                text: '$windowLabel PHT (${monitorActiveNow ? 'Active · 5m check' : 'Standby'})',
+                text: '$windowLabel PHT (${monitorActiveNow ? 'Active · movement-based' : 'Standby'})',
                 style: TextStyle(
                     color: monitorActiveNow ? AppColors.green700 : AppColors.ink700,
                     fontSize: 13.5,
@@ -554,6 +635,74 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
               ),
             ),
           ]),
+          if (hasExtendedDuty && (afterHoursReason.isNotEmpty || evidencePhotoUrl.isNotEmpty)) ...[
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFFBEB),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFFFDE68A)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        dutyMode == 'WEEKEND_HOLIDAY' ? Icons.event_available_outlined : Icons.work_history_outlined,
+                        size: 16,
+                        color: AppColors.amber700,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          dutyMode == 'WEEKEND_HOLIDAY'
+                              ? 'Weekend / Holiday Duty Logged'
+                              : 'Overtime Duty Active (Ends on Exit)',
+                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5, color: AppColors.amber700),
+                        ),
+                      ),
+                      if (evidencePhotoUrl.isNotEmpty)
+                        TextButton(
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: () => _showEvidencePhotoDialog(
+                            evidencePhotoUrl,
+                            dutyMode == 'WEEKEND_HOLIDAY' ? 'Weekend / Holiday Duty Evidence' : 'Overtime Evidence',
+                          ),
+                          child: const Text('View Photo', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                        ),
+                    ],
+                  ),
+                  if (afterHoursReason.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(afterHoursReason, style: const TextStyle(fontSize: 12.5, color: AppColors.ink900)),
+                  ],
+                ],
+              ),
+            ),
+          ],
+          if (isContractActive && isWeekendOrHoliday && !hasExtendedDuty) ...[
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              height: 44,
+              child: OutlinedButton.icon(
+                onPressed: _openWeekendDutyPrompt,
+                icon: const Icon(Icons.event_available_outlined, size: 18),
+                label: const Text('Log Weekend / Holiday Duty & Photo'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.brand700,
+                  side: const BorderSide(color: AppColors.brand700),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+              ),
+            ),
+          ],
         ]),
       ),
       _ActionCard(

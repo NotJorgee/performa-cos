@@ -293,8 +293,10 @@ class Api {
       }) as Map);
   Future<Map<String, dynamic>> holidayForDate(String isoDate) async =>
       Map<String, dynamic>.from(await get('/attendance/holidays', {'date': isoDate}) as Map);
+  Future<Map<String, dynamic>> afterHoursLog(Map<String, dynamic> data) async =>
+      Map<String, dynamic>.from(await post('/attendance/after-hours-log', data) as Map);
 
-  // ---------------- Requests (Make-Up Duty, Banked Hours & OB) ----------------
+  // ---------------- Leave & Official Business Requests ----------------
   Future<dynamic> applyLeave(Map<String, dynamic> data) => post('/attendance/leaves/apply', data);
   Future<List<dynamic>> myLeaves() async {
     final res = await get('/attendance/leaves/my-requests');

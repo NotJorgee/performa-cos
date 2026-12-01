@@ -16,6 +16,7 @@ import 'screens/dashboard_screen.dart';
 import 'screens/monthly_report_screen.dart';
 import 'screens/peer_evaluations_screen.dart';
 import 'screens/profile_settings_screen.dart';
+import 'services/after_hours_service.dart';
 import 'services/api.dart';
 import 'state/app_state.dart';
 import 'theme.dart';
@@ -25,6 +26,9 @@ import 'widgets/loading_buffer.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (!kIsWeb) {
+    unawaited(AfterHoursService.instance.init());
+  }
   final state = AppState();
   await state.restoreSession();
   runApp(PerformaCosApp(state: state));

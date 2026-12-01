@@ -198,8 +198,8 @@ class PresenceMonitoringTests(unittest.TestCase):
 
     def test_mobile_version_endpoint_fields(self):
         res = get_mobile_app_version()
-        self.assertEqual(res["latest_version"], "1.1.4")
-        self.assertEqual(res["latest_build"], 10)
+        self.assertEqual(res["latest_version"], "1.2.0")
+        self.assertEqual(res["latest_build"], 11)
         self.assertTrue(res["apk_url"].endswith("/downloads/PerformaCOS.apk"))
         self.assertNotIn("localhost", res["apk_url"])
 
@@ -351,6 +351,120 @@ class PresenceMonitoringTests(unittest.TestCase):
         )
         self.assertIn("1 supervisor-verified Leave day(s)", ai["narrative_summary"])
         self.assertIn("approved and excused", ai["narrative_summary"])
+
+    def test_wave3_shift_windows_unlimited_overtime_and_weekend_accidental_bump(self):
+        # 1. Shift-matched window bounds: Maintenance opens 6:45 AM, Admin opens 7:45 AM, standard closes 5:30 PM
+        mon_early = datetime.datetime(2026, 11, 30, 6, 50)
+        maint_win = attendance.resolve_monitoring_window(self.emp_ana, mon_early.date(), mon_early, self.db)
+        admin_win = attendance.resolve_monitoring_window(self.emp_zara, mon_early.date(), mon_early, self.db)
+        self.assertTrue(maint_win["is_active"])
+        self.assertFalse(admin_win["is_active"])
+
+        mon_after_cutoff = datetime.datetime(2026, 11, 30, 17, 30)
+        zara_closed = attendance.resolve_monitoring_window(self.emp_zara, mon_after_cutoff.date(), mon_after_cutoff, self.db)
+        self.assertFalse(zara_closed["is_active"])
+
+        # 2. Overtime (5:15 PM prompt) removes evening hard cap and exits only when leaving campus
+        with patch.object(attendance, "get_pht_now", return_value=datetime.datetime(2026, 11, 30, 8, 5)):
+            attendance.attendance_presence_ping(
+                attendance.PresencePingRequest(latitude=11.0065, longitude=124.6075, source="auto"),
+                db=self.db,
+                current_user=self.emp_zara,
+            )
+        with patch.object(attendance, "get_pht_now", return_value=datetime.datetime(2026, 11, 30, 17, 16)), \
+             patch.object(attendance, "log_audit"):
+            # Missing photo must fail
+            with self.assertRaises(HTTPException):
+                attendance.submit_after_hours_presence_log(
+                    attendance.AfterHoursLogRequest(
+                        mode="OVERTIME",
+                        reason="Server upgrade",
+                        latitude=11.0065,
+                        longitude=124.6075,
+                    ),
+                    db=self.db,
+                    current_user=self.emp_zara,
+                )
+            ot_res = attendance.submit_after_hours_presence_log(
+                attendance.AfterHoursLogRequest(
+                    mode="OVERTIME",
+                    reason="Server upgrade & backup verification",
+                    evidence_photo_url="/uploads/dar_photos/ot_proof.jpg",
+                    latitude=11.0065,
+                    longitude=124.6075,
+                ),
+                db=self.db,
+                current_user=self.emp_zara,
+            )
+        self.assertEqual(ot_res["duty_mode"], "OVERTIME")
+
+        # Past 5:30 PM & even at 10:45 PM, OT tracking remains active and scheduler leaves today's OT log open
+        late_night = datetime.datetime(2026, 11, 30, 22, 45)
+        ot_win = attendance.resolve_monitoring_window(self.emp_zara, late_night.date(), late_night, self.db)
+        self.assertTrue(ot_win["is_active"])
+        with patch.object(attendance, "get_pht_now", return_value=late_night):
+            fin = finalize_daily_campus_presence(self.db)
+            self.assertEqual(fin["finalized_count"], 0)
+            # Stepping foot outside campus immediately stamps Left (time_out) and returns duty_completed=True
+            exit_res = attendance.attendance_presence_ping(
+                attendance.PresencePingRequest(latitude=11.0500, longitude=124.6500, source="auto"),
+                db=self.db,
+                current_user=self.emp_zara,
+            )
+        self.assertTrue(exit_res["duty_completed"])
+        self.assertFalse(exit_res["monitoring_active"])
+        self.assertEqual(exit_res["presence_state"], "off_campus")
+        self.assertIsNotNone(exit_res["time_out"])
+
+        # 3. Weekend accidental perimeter bump must NOT create AttendanceLog until user submits evidence
+        sat_morning = datetime.datetime(2026, 12, 5, 9, 10)
+        with patch.object(attendance, "get_pht_now", return_value=sat_morning):
+            bump_res = attendance.attendance_presence_ping(
+                attendance.PresencePingRequest(latitude=11.0065, longitude=124.6075, source="auto"),
+                db=self.db,
+                current_user=self.emp_ana,
+            )
+            self.assertEqual(bump_res["status"], "outside_monitoring_window")
+            sat_log_before = (
+                self.db.query(models.AttendanceLog)
+                .filter_by(user_id=self.emp_ana.id, log_date=sat_morning.date())
+                .first()
+            )
+            self.assertIsNone(sat_log_before)
+
+            with patch.object(attendance, "log_audit"):
+                wk_res = attendance.submit_after_hours_presence_log(
+                    attendance.AfterHoursLogRequest(
+                        mode="WEEKEND_HOLIDAY",
+                        reason="Campus electrical panel inspection",
+                        evidence_photo_url="/uploads/dar_photos/wk_proof.jpg",
+                        latitude=11.0065,
+                        longitude=124.6075,
+                        detected_at_iso=sat_morning.isoformat(),
+                    ),
+                    db=self.db,
+                    current_user=self.emp_ana,
+                )
+            self.assertEqual(wk_res["duty_mode"], "WEEKEND_HOLIDAY")
+            sat_log_after = (
+                self.db.query(models.AttendanceLog)
+                .filter_by(user_id=self.emp_ana.id, log_date=sat_morning.date())
+                .first()
+            )
+            self.assertIsNotNone(sat_log_after)
+            self.assertEqual(sat_log_after.duty_mode, "WEEKEND_HOLIDAY")
+            self.assertEqual(sat_log_after.after_hours_reason, "Campus electrical panel inspection")
+
+            # Weekend exit stamps Left & completes duty
+            sat_exit = datetime.datetime(2026, 12, 5, 13, 30)
+            with patch.object(attendance, "get_pht_now", return_value=sat_exit):
+                wk_exit_res = attendance.attendance_presence_ping(
+                    attendance.PresencePingRequest(latitude=11.0500, longitude=124.6500, source="auto"),
+                    db=self.db,
+                    current_user=self.emp_ana,
+                )
+            self.assertTrue(wk_exit_res["duty_completed"])
+            self.assertFalse(wk_exit_res["monitoring_active"])
 
 
 if __name__ == "__main__":

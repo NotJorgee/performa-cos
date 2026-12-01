@@ -168,14 +168,14 @@ export default function DepartmentAttendance({ currentUser, onBack = null, initi
     };
   }, []);
 
-  // Visible-only 60-second background sync while viewing the live map tab
+  // Visible-only 20-second background sync while viewing the live map tab
   useEffect(() => {
     if (activeTab !== 'radar') return;
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') {
         loadRoster(true);
       }
-    }, 60000);
+    }, 20000);
     return () => clearInterval(timer);
   }, [activeTab, selectedDeptId]);
 

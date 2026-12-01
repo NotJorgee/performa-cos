@@ -652,6 +652,22 @@ export default function LivePresenceMapRoster({
                           <span style={{ color: '#0f172a', fontWeight: 600 }}>{emp.geofence_site}</span>
                         )}
                       </div>
+                      {emp.after_hours_reason && (
+                        <div style={{ width: '100%', fontSize: '11px', color: '#1e40af', marginTop: '2px' }}>
+                          <strong>{emp.duty_mode === 'WEEKEND_HOLIDAY' ? 'Duty:' : 'OT:'}</strong> {emp.after_hours_reason}
+                          {emp.evidence_photo_url && (
+                            <a
+                              href={emp.evidence_photo_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              style={{ marginLeft: '6px', color: '#1d4ed8', fontWeight: 700, textDecoration: 'underline' }}
+                            >
+                              Photo
+                            </a>
+                          )}
+                        </div>
+                      )}
 
                       {canLocate && (
                         <span

@@ -165,15 +165,11 @@ def finalize_daily_campus_presence(db: Session) -> dict:
     """
     Finalizes open AttendanceLog records after evening cutoff without requiring manual Clock Out.
     - Past dates (< today PHT): closed immediately using last_seen_at (or time_in).
-    - Today PHT: closed after 6:15 PM PHT on normal weekdays, or 10:15 PM PHT if approved Make-Up Duty exists.
-    Clears live coordinates on close (RA 10173 compliance) and credits approved Make-Up Duty hours.
+    - Today PHT: closed after 5:30 PM PHT for regular shifts; employees in active OVERTIME
+      or WEEKEND_HOLIDAY mode remain open without a hard time cap until they exit campus.
+    Clears live coordinates on close (RA 10173 compliance).
     """
-    from .routers.attendance import (
-        get_pht_now,
-        get_user_shift_schedule,
-        resolve_request_kind,
-        credit_makeup_duty_on_timeout,
-    )
+    from .routers.attendance import get_pht_now
 
     pht_now = get_pht_now()
     today_date = pht_now.date()
@@ -191,28 +187,11 @@ def finalize_daily_campus_presence(db: Session) -> dict:
 
     finalized_count = 0
     for log in open_logs:
-        user = db.query(models.UserAccount).filter(models.UserAccount.id == log.user_id).first()
-        if not user:
-            continue
-
-        has_makeup = False
-        reqs = (
-            db.query(models.LeaveRequest)
-            .filter(
-                models.LeaveRequest.user_id == log.user_id,
-                models.LeaveRequest.status == "APPROVED",
-                models.LeaveRequest.start_date <= log.log_date,
-                models.LeaveRequest.end_date >= log.log_date,
-            )
-            .all()
-        )
-        has_makeup = any(
-            resolve_request_kind(r.leave_type, getattr(r, "request_kind", None)) == "MAKEUP_DUTY"
-            for r in reqs
-        )
-
         if log.log_date == today_date:
-            cutoff_mins = (22 * 60 + 15) if has_makeup else (18 * 60 + 15)
+            if getattr(log, "duty_mode", None) in ("OVERTIME", "WEEKEND_HOLIDAY"):
+                # Overtime & Weekend/Holiday tracking has no time hard cap; closes on campus exit
+                continue
+            cutoff_mins = 17 * 60 + 30
             if now_mins < cutoff_mins:
                 continue
 

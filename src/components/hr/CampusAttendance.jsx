@@ -164,7 +164,7 @@ export default function CampusAttendance({ currentUser, onBack = null, initialTa
     };
   }, []);
 
-  // Visible-only 60-second background sync while viewing the live map tab
+  // Visible-only 20-second background sync while viewing the live map tab
   useEffect(() => {
     if (activeTab !== 'overview') return;
     const timer = setInterval(() => {
@@ -172,7 +172,7 @@ export default function CampusAttendance({ currentUser, onBack = null, initialTa
         loadOverview(true);
         loadCampusRoster(true);
       }
-    }, 60000);
+    }, 20000);
     return () => clearInterval(timer);
   }, [activeTab]);
   // Export DTR & Accomplishment Data (Excel .xlsx)

@@ -38,11 +38,23 @@ class PresencePingRequest(BaseModel):
     source: Optional[str] = "auto"  # 'auto' | 'manual'
 
 
-PRESENCE_MONITOR_START_HOUR = 6      # 6:00 AM PHT
-PRESENCE_MONITOR_END_HOUR = 18       # 6:00 PM PHT standard weekday stop
-PRESENCE_MAKEUP_END_HOUR = 22        # 10:00 PM PHT when approved Make-Up Duty is active
-PRESENCE_LATE_BUFFER_MINUTES = 5     # 5-min GPS detection buffer (7:20 AM Maintenance / 8:20 AM Admin)
-SIGNAL_STALE_MINUTES = 20            # Flag Lost Signal if no ping > 20 mins (15m heartbeat + 5m buffer) during shift hours
+PRESENCE_ARRIVAL_BUFFER_MINUTES = 15   # Start scanning 15m before shift (6:45 AM Maint / 7:45 AM Admin)
+PRESENCE_MONITOR_START_HOUR = 6        # Legacy fallback hour
+PRESENCE_MONITOR_END_HOUR = 17         # 5:30 PM PHT non-overtime hard stop
+PRESENCE_MONITOR_END_MINUTE = 30
+PRESENCE_MAKEUP_END_HOUR = 23
+PRESENCE_LATE_BUFFER_MINUTES = 5       # 5-min GPS detection buffer (7:20 AM Maintenance / 8:20 AM Admin)
+SIGNAL_STALE_MINUTES = 20              # Flag Lost Signal if no ping > 20 mins (15m heartbeat + 5m buffer)
+
+
+class AfterHoursLogRequest(BaseModel):
+    mode: str  # 'OVERTIME' | 'FINISHING_SHIFT' | 'WEEKEND_HOLIDAY'
+    reason: Optional[str] = None
+    evidence_photo_url: Optional[str] = None
+    latitude: float
+    longitude: float
+    accuracy: Optional[float] = None
+    detected_at_iso: Optional[str] = None
 
 
 class LeaveApplyRequest(BaseModel):
@@ -92,8 +104,12 @@ def get_user_shift_schedule(user: models.UserAccount, db: Session) -> dict:
         return {
             "shift_type": "MAINTENANCE",
             "earliest_punch_hour": 6,
-            "earliest_punch_minute": 0,
-            "earliest_punch_str": "6:00 AM",
+            "earliest_punch_minute": 45,
+            "earliest_punch_str": "6:45 AM",
+            "monitor_start_hour": 6,
+            "monitor_start_minute": 45,
+            "monitor_end_hour": PRESENCE_MONITOR_END_HOUR,
+            "monitor_end_minute": PRESENCE_MONITOR_END_MINUTE,
             "start_hour": 7,
             "start_minute": 0,
             "grace_period_minute": 15,
@@ -107,15 +123,19 @@ def get_user_shift_schedule(user: models.UserAccount, db: Session) -> dict:
             "net_hours": 8.0,
             "grace_cutoff": "7:15 AM",
             "presence_late_cutoff": "7:20 AM",
-            "monitor_window": "6:00 AM - 6:00 PM",
+            "monitor_window": "6:45 AM - 5:30 PM",
             "label": "Maintenance and Janitorial Shift",
         }
     else:
         return {
             "shift_type": "ADMINISTRATIVE",
-            "earliest_punch_hour": 6,
-            "earliest_punch_minute": 0,
-            "earliest_punch_str": "6:00 AM",
+            "earliest_punch_hour": 7,
+            "earliest_punch_minute": 45,
+            "earliest_punch_str": "7:45 AM",
+            "monitor_start_hour": 7,
+            "monitor_start_minute": 45,
+            "monitor_end_hour": PRESENCE_MONITOR_END_HOUR,
+            "monitor_end_minute": PRESENCE_MONITOR_END_MINUTE,
             "start_hour": 8,
             "start_minute": 0,
             "grace_period_minute": 15,
@@ -129,9 +149,24 @@ def get_user_shift_schedule(user: models.UserAccount, db: Session) -> dict:
             "net_hours": 8.0,
             "grace_cutoff": "8:15 AM",
             "presence_late_cutoff": "8:20 AM",
-            "monitor_window": "6:00 AM - 6:00 PM",
+            "monitor_window": "7:45 AM - 5:30 PM",
             "label": "Administrative & Academic Support Shift",
         }
+
+
+def _build_monitoring_window_payload(win: dict, *, is_active_override: Optional[bool] = None) -> dict:
+    return {
+        "is_active": win["is_active"] if is_active_override is None else is_active_override,
+        "start_hour": win["start_hour"],
+        "start_minute": win.get("start_minute", 0),
+        "end_hour": win["end_hour"],
+        "end_minute": win.get("end_minute", 0),
+        "window_label": win["window_label"],
+        "has_active_overtime": bool(win.get("has_active_overtime")),
+        "duty_mode": win.get("duty_mode"),
+        "is_weekend": bool(win.get("is_weekend")),
+        "is_holiday_suspended": bool(win.get("is_holiday_suspended")),
+    }
 
 
 def _resolve_today_requests(user_id: int, target_date: datetime.date, db: Session):
@@ -170,8 +205,11 @@ def resolve_monitoring_window(
     pht_now: datetime.datetime,
     db: Session,
     today_holiday: Optional[models.InstitutionalHoliday] = None,
+    shift: Optional[dict] = None,
+    today_log: Optional[models.AttendanceLog] = None,
 ) -> dict:
-    """Computes whether automatic background presence monitoring is active right now."""
+    """Computes whether automatic presence monitoring is active using shift-matched bounds and unlimited OT exit tracking."""
+    shift = shift or get_user_shift_schedule(user, db)
     contract_gate = resolve_cos_contract_gate(user, today_date)
     active_leave, approved_makeup = _resolve_today_requests(user.id, today_date, db)
     if today_holiday is None:
@@ -180,22 +218,59 @@ def resolve_monitoring_window(
             .filter(models.InstitutionalHoliday.holiday_date == today_date)
             .first()
         )
+    if today_log is None:
+        today_log = (
+            db.query(models.AttendanceLog)
+            .filter(
+                models.AttendanceLog.user_id == user.id,
+                models.AttendanceLog.log_date == today_date,
+            )
+            .first()
+        )
+
     is_weekend = pht_now.weekday() in (5, 6)
     is_holiday_suspended = bool(today_holiday and today_holiday.is_work_suspended)
-    end_hour = PRESENCE_MAKEUP_END_HOUR if approved_makeup else PRESENCE_MONITOR_END_HOUR
+    start_hour = shift.get("monitor_start_hour", shift["start_hour"])
+    start_minute = shift.get("monitor_start_minute", 0)
+    start_mins = start_hour * 60 + start_minute
+    standard_end_mins = PRESENCE_MONITOR_END_HOUR * 60 + PRESENCE_MONITOR_END_MINUTE
     now_mins = pht_now.hour * 60 + pht_now.minute
-    in_hours = (PRESENCE_MONITOR_START_HOUR * 60) <= now_mins < (end_hour * 60)
 
-    is_workday = (not is_weekend and not is_holiday_suspended) or bool(approved_makeup)
-    is_active = bool(contract_gate["is_active_contract"] and is_workday and in_hours)
+    duty_mode = getattr(today_log, "duty_mode", None) if today_log else None
+    has_active_overtime = bool(
+        today_log
+        and duty_mode in ("OVERTIME", "WEEKEND_HOLIDAY")
+        and today_log.time_out is None
+    )
+
+    if is_weekend or is_holiday_suspended:
+        is_active = bool(contract_gate["is_active_contract"] and has_active_overtime)
+        window_label = (
+            "Overtime / Weekend Exit Tracking Active"
+            if has_active_overtime
+            else "Weekend / Holiday (Awaiting Intentional Duty Confirmation)"
+        )
+    else:
+        in_standard_hours = start_mins <= now_mins < standard_end_mins
+        in_extended_ot = has_active_overtime and now_mins >= start_mins
+        is_active = bool(contract_gate["is_active_contract"] and (in_standard_hours or in_extended_ot))
+        window_label = (
+            f"{shift['earliest_punch_str']} - Until Campus Exit (Overtime)"
+            if has_active_overtime
+            else shift["monitor_window"]
+        )
 
     return {
         "is_active": is_active,
-        "start_hour": PRESENCE_MONITOR_START_HOUR,
-        "end_hour": end_hour,
-        "window_label": "6:00 AM - 10:00 PM (Make-Up)" if approved_makeup else "6:00 AM - 6:00 PM",
+        "start_hour": start_hour,
+        "start_minute": start_minute,
+        "end_hour": PRESENCE_MONITOR_END_HOUR,
+        "end_minute": PRESENCE_MONITOR_END_MINUTE,
+        "window_label": window_label,
         "is_weekend": is_weekend,
         "is_holiday_suspended": is_holiday_suspended,
+        "has_active_overtime": has_active_overtime,
+        "duty_mode": duty_mode,
         "has_approved_makeup": bool(approved_makeup),
         "approved_makeup": approved_makeup,
         "active_leave": active_leave,
@@ -210,15 +285,15 @@ def compute_signal_stale(
     shift: dict,
     approved_makeup: Optional[models.LeaveRequest] = None,
 ) -> bool:
-    """Flags Lost Signal (>20m without ping) only for on-campus staff during active shift hours."""
+    """Flags Lost Signal (>20m without ping) only for on-campus staff during active shift or Overtime tracking."""
     if target_date != pht_now.date() or not att or att.presence_state != "on_campus" or not att.last_seen_at:
         return False
     now_mins = pht_now.hour * 60 + pht_now.minute
     shift_start_mins = shift["start_hour"] * 60 + shift["start_minute"]
-    shift_end_mins = shift["end_hour"] * 60 + shift["end_minute"]
+    shift_end_mins = PRESENCE_MONITOR_END_HOUR * 60 + PRESENCE_MONITOR_END_MINUTE
     in_shift = shift_start_mins <= now_mins <= shift_end_mins
-    in_makeup = bool(approved_makeup) and (PRESENCE_MONITOR_START_HOUR * 60) <= now_mins <= (PRESENCE_MAKEUP_END_HOUR * 60)
-    if not (in_shift or in_makeup):
+    in_after_hours_ot = getattr(att, "duty_mode", None) in ("OVERTIME", "WEEKEND_HOLIDAY") and att.time_out is None
+    if not (in_shift or in_after_hours_ot):
         return False
     return (pht_now - att.last_seen_at).total_seconds() > (SIGNAL_STALE_MINUTES * 60)
 
@@ -617,12 +692,7 @@ def attendance_presence_ping(
             "monitoring_active": False,
             "presence_state": "not_detected",
             "message": contract_gate["reason"],
-            "monitoring_window": {
-                "is_active": False,
-                "start_hour": win["start_hour"],
-                "end_hour": win["end_hour"],
-                "window_label": win["window_label"],
-            },
+            "monitoring_window": _build_monitoring_window_payload(win, is_active_override=False),
         }
 
     # For automated background pings outside monitoring hours/days, short-circuit gracefully
@@ -646,12 +716,7 @@ def attendance_presence_ping(
             "monitoring_active": False,
             "presence_state": "off_campus" if (existing_log and existing_log.time_in) else "not_detected",
             "message": "Presence monitoring is currently paused outside active duty hours.",
-            "monitoring_window": {
-                "is_active": False,
-                "start_hour": win["start_hour"],
-                "end_hour": win["end_hour"],
-                "window_label": win["window_label"],
-            },
+            "monitoring_window": _build_monitoring_window_payload(win, is_active_override=False),
         }
 
     is_inside, site_name, distance_m = verify_campus_perimeter(
@@ -762,43 +827,217 @@ def attendance_presence_ping(
             "last_seen_at": log_record.last_seen_at.strftime("%I:%M %p") if log_record.last_seen_at else None,
             "late_arrival": log_record.status == "LATE",
             "minutes_late": log_record.minutes_late or 0,
-            "monitoring_window": {
-                "is_active": win["is_active"],
-                "start_hour": win["start_hour"],
-                "end_hour": win["end_hour"],
-                "window_label": win["window_label"],
-                "has_approved_makeup": win["has_approved_makeup"],
-            },
+            "monitoring_window": _build_monitoring_window_payload(win),
         }
 
     # Outside campus boundaries -> RA 10173 Privacy Guard: wipe live lat/lon/accuracy immediately
+    duty_completed = False
     if existing:
+        was_on_campus = existing.presence_state == "on_campus"
         existing.presence_state = "off_campus"
         existing.last_latitude = None
         existing.last_longitude = None
         existing.last_accuracy = None
         existing.presence_source = source
         existing.undertime_minutes = 0
+        now_mins = pht_now.hour * 60 + pht_now.minute
+        shift_end_mins = shift["end_hour"] * 60 + shift["end_minute"]
+        if was_on_campus and existing.time_in and (
+            getattr(existing, "duty_mode", None) in ("OVERTIME", "WEEKEND_HOLIDAY") or now_mins >= shift_end_mins
+        ):
+            existing.time_out = pht_now
+            if existing.is_overtime:
+                existing.overtime_hours = max(0.0, round((pht_now - existing.time_in).total_seconds() / 3600.0, 2))
+            if getattr(existing, "duty_mode", None) in ("OVERTIME", "WEEKEND_HOLIDAY"):
+                duty_completed = True
         db.commit()
 
     return {
         "status": "off_campus",
         "transition": "exited_campus" if existing else "outside_campus",
-        "monitoring_active": win["is_active"],
+        "duty_completed": duty_completed,
+        "monitoring_active": False if duty_completed else win["is_active"],
         "presence_state": "off_campus" if (existing and existing.time_in) else "not_detected",
         "geofence_site": site_name,
         "distance_meters": distance_m,
         "first_detected_at": existing.time_in.strftime("%I:%M %p") if (existing and existing.time_in) else None,
         "last_seen_at": existing.last_seen_at.strftime("%I:%M %p") if (existing and existing.last_seen_at) else None,
+        "time_out": existing.time_out.strftime("%I:%M %p") if (existing and existing.time_out) else None,
         "late_arrival": bool(existing and existing.status == "LATE"),
         "minutes_late": existing.minutes_late if existing else 0,
-        "monitoring_window": {
-            "is_active": win["is_active"],
-            "start_hour": win["start_hour"],
-            "end_hour": win["end_hour"],
-            "window_label": win["window_label"],
-            "has_approved_makeup": win["has_approved_makeup"],
-        },
+        "monitoring_window": _build_monitoring_window_payload(
+            win,
+            is_active_override=False if duty_completed else None,
+        ),
+    }
+
+
+@router.post("/after-hours-log")
+def submit_after_hours_presence_log(
+    payload: AfterHoursLogRequest,
+    db: Session = Depends(get_db),
+    current_user: models.UserAccount = Depends(get_current_user),
+):
+    """
+    Logs post-shift Overtime (with reason & photo evidence), Finishing Shift acknowledgement,
+    or Weekend/Holiday intentional campus duty (with purpose & photo evidence).
+    Read-only evidence for supervisors and HR; excludes accidental perimeter bumps.
+    """
+    pht_now = get_pht_now()
+    today_date = pht_now.date()
+    contract_gate = resolve_cos_contract_gate(current_user, today_date)
+    if not contract_gate["is_active_contract"]:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=contract_gate["reason"])
+
+    mode = (payload.mode or "").strip().upper()
+    if mode not in ("OVERTIME", "FINISHING_SHIFT", "WEEKEND_HOLIDAY"):
+        raise HTTPException(status_code=400, detail="Invalid mode. Use OVERTIME, FINISHING_SHIFT, or WEEKEND_HOLIDAY.")
+
+    reason_text = (payload.reason or "").strip()
+    photo_url = (payload.evidence_photo_url or "").strip() or None
+    if mode in ("OVERTIME", "WEEKEND_HOLIDAY"):
+        if not reason_text:
+            raise HTTPException(status_code=400, detail="Please enter what you are working on.")
+        if not photo_url:
+            raise HTTPException(status_code=400, detail="Photo evidence is required for Overtime / Weekend duty.")
+
+    shift = get_user_shift_schedule(current_user, db)
+    is_inside, site_name, distance_m = verify_campus_perimeter(
+        payload.latitude, payload.longitude, db, accuracy=payload.accuracy
+    )
+
+    existing = (
+        db.query(models.AttendanceLog)
+        .filter(
+            models.AttendanceLog.user_id == current_user.id,
+            models.AttendanceLog.log_date == today_date,
+        )
+        .first()
+    )
+
+    if mode == "FINISHING_SHIFT":
+        if existing and not getattr(existing, "duty_mode", None):
+            existing.duty_mode = "FINISHING_SHIFT"
+            db.commit()
+        return {
+            "status": "ok",
+            "mode": "FINISHING_SHIFT",
+            "message": "Noted — campus tracking will stop once you step outside EVSU or by 5:30 PM.",
+        }
+
+    # Verify the employee is on campus (allow 650m fallback tolerance if GPS drifted slightly while uploading photo indoors)
+    if not is_inside and distance_m > 650.0 and not (existing and existing.presence_state == "on_campus"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"You appear to be outside EVSU campus ({distance_m:.0f}m from {site_name}). Move inside campus before logging {mode.lower()} duty.",
+        )
+
+    if mode == "OVERTIME":
+        if not existing or not existing.time_in:
+            existing = models.AttendanceLog(
+                user_id=current_user.id,
+                log_date=today_date,
+                time_in=pht_now,
+                shift_type=shift["shift_type"],
+                status="OVERTIME",
+                is_geofence_verified=True,
+                in_latitude=payload.latitude,
+                in_longitude=payload.longitude,
+                geofence_site_name=site_name,
+                presence_state="on_campus",
+                last_seen_at=pht_now,
+                last_latitude=payload.latitude,
+                last_longitude=payload.longitude,
+                last_accuracy=payload.accuracy,
+                presence_source="manual",
+            )
+            db.add(existing)
+        existing.duty_mode = "OVERTIME"
+        existing.is_overtime = True
+        existing.after_hours_reason = reason_text
+        existing.evidence_photo_url = photo_url
+        existing.evidence_submitted_at = pht_now
+        existing.presence_state = "on_campus"
+        existing.last_seen_at = pht_now
+        existing.last_latitude = payload.latitude
+        existing.last_longitude = payload.longitude
+        existing.last_accuracy = payload.accuracy
+        existing.geofence_site_name = site_name
+        db.commit()
+        db.refresh(existing)
+        return {
+            "status": "ok",
+            "mode": "OVERTIME",
+            "message": "Overtime reason and photo evidence recorded. Tracking stays active until you exit campus.",
+            "duty_mode": existing.duty_mode,
+        }
+
+    # WEEKEND_HOLIDAY mode: only create time_in AFTER employee confirms intentional duty + photo evidence
+    arrival_dt = pht_now
+    if payload.detected_at_iso:
+        try:
+            parsed = datetime.datetime.fromisoformat(payload.detected_at_iso.replace("Z", "+00:00"))
+            if parsed.tzinfo is not None:
+                parsed = parsed.astimezone(datetime.timezone(datetime.timedelta(hours=8))).replace(tzinfo=None)
+            if parsed.date() == today_date and parsed <= pht_now:
+                arrival_dt = parsed
+        except Exception:
+            pass
+
+    if existing:
+        if not existing.time_in:
+            existing.time_in = arrival_dt
+            existing.in_latitude = payload.latitude
+            existing.in_longitude = payload.longitude
+        existing.shift_type = shift["shift_type"]
+        existing.status = "OVERTIME"
+        existing.is_overtime = True
+        existing.is_geofence_verified = True
+        existing.duty_mode = "WEEKEND_HOLIDAY"
+        existing.after_hours_reason = reason_text
+        existing.evidence_photo_url = photo_url
+        existing.evidence_submitted_at = pht_now
+        existing.presence_state = "on_campus"
+        existing.last_seen_at = pht_now
+        existing.last_latitude = payload.latitude
+        existing.last_longitude = payload.longitude
+        existing.last_accuracy = payload.accuracy
+        existing.geofence_site_name = site_name
+        existing.presence_source = "auto"
+    else:
+        existing = models.AttendanceLog(
+            user_id=current_user.id,
+            log_date=today_date,
+            time_in=arrival_dt,
+            shift_type=shift["shift_type"],
+            status="OVERTIME",
+            is_geofence_verified=True,
+            in_latitude=payload.latitude,
+            in_longitude=payload.longitude,
+            geofence_site_name=site_name,
+            minutes_late=0,
+            undertime_minutes=0,
+            is_overtime=True,
+            duty_mode="WEEKEND_HOLIDAY",
+            after_hours_reason=reason_text,
+            evidence_photo_url=photo_url,
+            evidence_submitted_at=pht_now,
+            presence_state="on_campus",
+            last_seen_at=pht_now,
+            last_latitude=payload.latitude,
+            last_longitude=payload.longitude,
+            last_accuracy=payload.accuracy,
+            presence_source="auto",
+        )
+        db.add(existing)
+    db.commit()
+    db.refresh(existing)
+    return {
+        "status": "ok",
+        "mode": "WEEKEND_HOLIDAY",
+        "arrived_at": existing.time_in.strftime("%I:%M %p"),
+        "message": "Weekend / Holiday campus duty logged with evidence. Tracking stops automatically when you exit campus.",
+        "duty_mode": existing.duty_mode,
     }
 
 
@@ -1233,13 +1472,15 @@ def get_today_status(
         "signal_stale": sig_stale,
         "last_seen_at": log.last_seen_at.strftime("%I:%M %p") if (log and log.last_seen_at) else (log.time_in.strftime("%I:%M %p") if (log and log.time_in) else None),
         "presence_source": log.presence_source if log else "auto",
-        "monitoring_window": {
-            "is_active": mon_win["is_active"],
-            "start_hour": mon_win["start_hour"],
-            "end_hour": mon_win["end_hour"],
-            "window_label": mon_win["window_label"],
-            "has_approved_makeup": mon_win["has_approved_makeup"],
-        },
+        "duty_mode": getattr(log, "duty_mode", None) if log else None,
+        "after_hours_reason": getattr(log, "after_hours_reason", None) if log else None,
+        "evidence_photo_url": getattr(log, "evidence_photo_url", None) if log else None,
+        "evidence_submitted_at": (
+            log.evidence_submitted_at.strftime("%I:%M %p")
+            if (log and getattr(log, "evidence_submitted_at", None))
+            else None
+        ),
+        "monitoring_window": _build_monitoring_window_payload(mon_win),
         "time_in": log.time_in.strftime("%I:%M %p") if (log and log.time_in) else None,
         "credited_time_in": credited_time_in_str,
         "is_early": is_early,
@@ -1426,8 +1667,15 @@ def get_department_attendance_roster(
                 total_late += 1
                 if is_today_target:
                     total_on_campus += 1
-            elif att.status == "OVERTIME" or att.is_overtime or makeup_req:
-                sub_status = f"Make-Up Duty ({att.overtime_hours} hrs)" if (att.overtime_hours or 0) > 0 else "Make-Up Duty"
+            elif att.status == "OVERTIME" or att.is_overtime or getattr(att, "duty_mode", None) in ("OVERTIME", "WEEKEND_HOLIDAY"):
+                d_mode = getattr(att, "duty_mode", None)
+                sub_status = (
+                    "Weekend / Holiday Duty"
+                    if d_mode == "WEEKEND_HOLIDAY"
+                    else f"Overtime ({att.overtime_hours:g} hrs)"
+                    if (att.overtime_hours or 0) > 0
+                    else "Overtime"
+                )
                 badge_type = "overtime"
                 total_makeup += 1
                 if is_today_target:
@@ -1499,6 +1747,14 @@ def get_department_attendance_roster(
             "out_latitude": att.out_latitude if (att and att.out_latitude is not None) else None,
             "out_longitude": att.out_longitude if (att and att.out_longitude is not None) else None,
             "is_geofence_verified": att.is_geofence_verified if att else False,
+            "duty_mode": getattr(att, "duty_mode", None) if att else None,
+            "after_hours_reason": getattr(att, "after_hours_reason", None) if att else None,
+            "evidence_photo_url": getattr(att, "evidence_photo_url", None) if att else None,
+            "evidence_submitted_at": (
+                att.evidence_submitted_at.strftime("%I:%M %p")
+                if (att and getattr(att, "evidence_submitted_at", None))
+                else None
+            ),
             "dar_submitted": len(dars_sub) > 0,
             "dar_tasks_count": len(all_sub_tasks),
         })
@@ -1865,13 +2121,9 @@ def get_payroll_dtr_packet(
                 day_status = f"Holiday Make-Up Duty: {day_holiday.name}" if makeup_req else f"Holiday Duty: {day_holiday.name}"
                 total_overtime_hours += (att.overtime_hours or 0.0)
                 badge_type = "holiday_duty"
-            elif att.is_overtime or is_weekend or makeup_req:
-                credited_note = (
-                    f" (+{makeup_req.credited_hours:g}h banked)"
-                    if makeup_req and getattr(makeup_req, "credited_hours", 0)
-                    else ""
-                )
-                day_status = f"Make-Up Duty{credited_note}" if makeup_req else "Authorized Extended Duty"
+            elif att.is_overtime or is_weekend or getattr(att, "duty_mode", None) in ("OVERTIME", "WEEKEND_HOLIDAY"):
+                d_mode = getattr(att, "duty_mode", None)
+                day_status = "Weekend / Holiday Duty" if d_mode == "WEEKEND_HOLIDAY" else "Overtime Duty"
                 total_overtime_hours += (att.overtime_hours or 0.0)
                 badge_type = "overtime"
             elif att.status == "LATE":
@@ -1941,6 +2193,14 @@ def get_payroll_dtr_packet(
             "dar_submitted": has_dar,
             "dar_tasks": task_list,
             "dar_tasks_count": len(task_list),
+            "duty_mode": getattr(att, "duty_mode", None) if att else None,
+            "after_hours_reason": getattr(att, "after_hours_reason", None) if att else None,
+            "evidence_photo_url": getattr(att, "evidence_photo_url", None) if att else None,
+            "evidence_submitted_at": (
+                att.evidence_submitted_at.strftime("%I:%M %p")
+                if (att and getattr(att, "evidence_submitted_at", None))
+                else None
+            ),
             "discrepancy_flag": discrepancy,
         })
 

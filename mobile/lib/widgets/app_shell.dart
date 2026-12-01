@@ -1,15 +1,69 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../services/after_hours_service.dart';
+import '../services/api.dart';
+import '../services/presence_service.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
+import 'after_hours_dialog.dart';
 import 'common.dart';
 import 'confirm_dialog.dart';
 
 /// Authenticated COS Employee shell (port of layout/AppLayout.jsx): off-canvas drawer,
 /// top bar with role pill, notification bell + dropdown and user chip.
-class AppShell extends StatelessWidget {
+class AppShell extends StatefulWidget {
   const AppShell({super.key, required this.child});
   final Widget child;
+
+  @override
+  State<AppShell> createState() => _AppShellState();
+}
+
+class _AppShellState extends State<AppShell> {
+  StreamSubscription<String>? _tapSub;
+  AppLifecycleListener? _lifecycle;
+  bool _afterHoursModalOpen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _tapSub = AfterHoursService.instance.onNotificationTap.listen((_) {
+      unawaited(_maybeShowAfterHoursModal());
+    });
+    _lifecycle = AppLifecycleListener(
+      onResume: () {
+        if (mounted) unawaited(_maybeShowAfterHoursModal());
+      },
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_maybeShowAfterHoursModal());
+    });
+  }
+
+  @override
+  void dispose() {
+    _tapSub?.cancel();
+    _lifecycle?.dispose();
+    super.dispose();
+  }
+
+  Future<void> _maybeShowAfterHoursModal() async {
+    if (!mounted || _afterHoursModalOpen) return;
+    final state = AppScope.read(context);
+    if (state.user?.role != cosEmployeeRole) return;
+    final todayIso = phtIsoDate(currentPhtNow());
+    final pending = await AfterHoursService.instance.getPendingPrompt(todayIso);
+    if (!mounted || pending == null || _afterHoursModalOpen) return;
+
+    _afterHoursModalOpen = true;
+    try {
+      await showAfterHoursPromptDialog(context, prompt: pending);
+    } finally {
+      _afterHoursModalOpen = false;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -72,7 +126,7 @@ class AppShell extends StatelessWidget {
             child: Divider(height: 1, thickness: 1, color: AppColors.line),
           ),
         ),
-        body: SafeArea(top: false, child: child),
+        body: SafeArea(top: false, child: widget.child),
       ),
     );
   }

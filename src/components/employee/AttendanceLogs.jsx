@@ -325,6 +325,21 @@ export default function AttendanceLogs({ currentUser, employeeId = null, employe
                       >
                         {r.status}
                       </span>
+                      {r.after_hours_reason && (
+                        <div style={{ marginTop: '4px', fontSize: '11px', color: 'var(--ink-600)' }}>
+                          {r.after_hours_reason}
+                          {r.evidence_photo_url && (
+                            <a
+                              href={r.evidence_photo_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              style={{ marginLeft: '6px', color: '#1d4ed8', fontWeight: 700, textDecoration: 'underline' }}
+                            >
+                              View Photo
+                            </a>
+                          )}
+                        </div>
+                      )}
                     </td>
                     <td style={{ fontSize: '12.5px', color: 'var(--ink-700)' }}>
                       {r.geofence_site}
