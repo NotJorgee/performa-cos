@@ -755,7 +755,14 @@ export default function DepartmentAttendance({ currentUser, onBack = null, initi
                         cursor: 'pointer',
                       }}
                     >
-                      <X size={15} /> {isOt ? 'Disapprove Overtime' : isOb ? 'Disapprove Request' : 'Disapprove Leave'}
+                      <X size={15} />{' '}
+                      {isMakeup
+                        ? 'Disapprove Make-Up'
+                        : isOffset
+                        ? 'Disapprove Offset'
+                        : isOb
+                        ? 'Disapprove OB'
+                        : 'Disapprove Request'}
                     </button>
 
                     <button
@@ -776,7 +783,14 @@ export default function DepartmentAttendance({ currentUser, onBack = null, initi
                         cursor: 'pointer',
                       }}
                     >
-                      <Check size={15} /> {isOt ? 'Approve Overtime' : isOb ? 'Approve Request' : 'Approve Leave'}
+                      <Check size={15} />{' '}
+                      {isMakeup
+                        ? 'Approve Make-Up'
+                        : isOffset
+                        ? 'Approve Offset'
+                        : isOb
+                        ? 'Approve OB'
+                        : 'Approve Request'}
                     </button>
                   </div>
                 </form>
