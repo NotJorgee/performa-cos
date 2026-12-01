@@ -42,7 +42,7 @@ PRESENCE_MONITOR_START_HOUR = 6      # 6:00 AM PHT
 PRESENCE_MONITOR_END_HOUR = 18       # 6:00 PM PHT standard weekday stop
 PRESENCE_MAKEUP_END_HOUR = 22        # 10:00 PM PHT when approved Make-Up Duty is active
 PRESENCE_LATE_BUFFER_MINUTES = 5     # 5-min GPS detection buffer (7:20 AM Maintenance / 8:20 AM Admin)
-SIGNAL_STALE_MINUTES = 40            # Flag Signal Stale if no ping > 40 mins (30m heartbeat + 10m buffer) during shift hours
+SIGNAL_STALE_MINUTES = 20            # Flag Lost Signal if no ping > 20 mins (15m heartbeat + 5m buffer) during shift hours
 
 
 class LeaveApplyRequest(BaseModel):
@@ -196,7 +196,7 @@ def compute_signal_stale(
     shift: dict,
     approved_makeup: Optional[models.LeaveRequest] = None,
 ) -> bool:
-    """Flags Signal Stale (>40m without ping) only for on-campus staff during active shift hours."""
+    """Flags Lost Signal (>20m without ping) only for on-campus staff during active shift hours."""
     if target_date != pht_now.date() or not att or att.presence_state != "on_campus" or not att.last_seen_at:
         return False
     now_mins = pht_now.hour * 60 + pht_now.minute
@@ -1359,7 +1359,7 @@ def get_department_attendance_roster(
         elif att and att.time_in:
             total_present += 1
             if sig_stale:
-                sub_status = "Signal Stale"
+                sub_status = "Lost Signal"
                 badge_type = "stale"
                 total_stale += 1
                 total_on_campus += 1

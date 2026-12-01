@@ -42,7 +42,7 @@ const getMarkerColor = (emp) => {
 
 const getStatusBadgeStyle = (emp) => {
   if (emp.signal_stale || emp.badge_type === 'stale') {
-    return { bg: '#fef3c7', color: '#b45309', border: '#fcd34d', label: 'Signal Stale' };
+    return { bg: '#fef3c7', color: '#b45309', border: '#fcd34d', label: 'Lost Signal' };
   }
   if (emp.badge_type === 'leave') {
     return { bg: '#e0f2fe', color: '#0369a1', border: '#7dd3fc', label: emp.status || 'Excused' };
@@ -291,7 +291,7 @@ export default function LivePresenceMapRoster({
       }).addTo(layer);
 
       const staleLine = emp.signal_stale
-        ? `<div style="margin-top:4px;color:#b45309;font-weight:700;font-size:11px;">Signal Stale (&gt;40 mins since ping)</div>`
+        ? `<div style="margin-top:4px;color:#b45309;font-weight:700;font-size:11px;">Lost Signal (&gt;20 mins since ping)</div>`
         : '';
 
       const popupHtml = `
@@ -492,7 +492,7 @@ export default function LivePresenceMapRoster({
                       color: '#b45309',
                     }}
                   >
-                    {staleCount} Signal Stale (&gt;40m)
+                    {staleCount} Lost Signal (&gt;20m)
                   </span>
                 )}
               </div>
@@ -561,7 +561,7 @@ export default function LivePresenceMapRoster({
                 <option value="ALL">All Statuses</option>
                 <option value="ON_CAMPUS">On Campus Now</option>
                 <option value="OFF_CAMPUS">Off Campus</option>
-                <option value="STALE">Signal Stale (&gt;40m)</option>
+                <option value="STALE">Lost Signal (&gt;20m)</option>
                 <option value="EXCUSED">OB / Offset / Make-Up</option>
                 <option value="PENDING">Not Yet Detected</option>
               </select>

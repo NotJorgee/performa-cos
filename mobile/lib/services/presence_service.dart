@@ -23,7 +23,8 @@ const int monitorStartHourPht = 6;
 const int monitorEndHourPht = 18;
 const int monitorMakeupEndHourPht = 22;
 const Duration presenceCheckInterval = Duration(minutes: 5);
-const Duration insideCampusHeartbeat = Duration(minutes: 30);
+const Duration insideCampusHeartbeat = Duration(minutes: 15);
+const Duration _heartbeatJitterMargin = Duration(seconds: 45);
 
 bool get _isAndroidNative => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
@@ -53,7 +54,7 @@ bool isWithinMonitoringWindow({
 /// Pure network-saving diff decision:
 /// - Ping immediately on transitions (`off_campus <-> on_campus`, or initial campus entry).
 /// - Avoid pinging when untouched `not_detected -> off_campus` so off-campus mornings don't waste server calls.
-/// - Ping every 30 minutes while remaining inside campus boundaries.
+/// - Ping every 15 minutes while remaining inside campus boundaries (with a 45s jitter margin so 5m ticks never miss the 20m Lost Signal window).
 bool shouldDispatchPresencePing({
   required String previousState,
   required String nextState,
@@ -63,7 +64,7 @@ bool shouldDispatchPresencePing({
   if (nextState == 'on_campus') {
     if (previousState != 'on_campus') return true;
     if (lastPingUtc == null) return true;
-    return nowUtc.difference(lastPingUtc) >= insideCampusHeartbeat;
+    return nowUtc.difference(lastPingUtc) >= (insideCampusHeartbeat - _heartbeatJitterMargin);
   }
   // Exited campus after previously being detected on campus -> transition ping (wipes live GPS on backend)
   return previousState == 'on_campus';
@@ -274,14 +275,17 @@ class PresencePermissionStatus {
     required this.foregroundGranted,
     required this.backgroundGranted,
     required this.notificationsGranted,
+    required this.batteryOptimizationIgnored,
   });
 
   final bool locationEnabled;
   final bool foregroundGranted;
   final bool backgroundGranted;
   final bool notificationsGranted;
+  final bool batteryOptimizationIgnored;
 
-  bool get isFullyReady => locationEnabled && foregroundGranted && backgroundGranted;
+  bool get isFullyReady =>
+      locationEnabled && foregroundGranted && backgroundGranted && batteryOptimizationIgnored;
 }
 
 class PresenceService {
@@ -352,17 +356,20 @@ class PresenceService {
         foregroundGranted: true,
         backgroundGranted: true,
         notificationsGranted: true,
+        batteryOptimizationIgnored: true,
       );
     }
     final locEnabled = await Geolocator.isLocationServiceEnabled();
     final fg = await Permission.locationWhenInUse.status;
     final bg = await Permission.locationAlways.status;
     final notif = await Permission.notification.status;
+    final batt = await Permission.ignoreBatteryOptimizations.status;
     return PresencePermissionStatus(
       locationEnabled: locEnabled,
       foregroundGranted: fg.isGranted,
       backgroundGranted: bg.isGranted,
       notificationsGranted: notif.isGranted,
+      batteryOptimizationIgnored: batt.isGranted,
     );
   }
 
@@ -374,6 +381,7 @@ class PresenceService {
     if (fg.isGranted) {
       await Permission.locationAlways.request();
     }
+    await Permission.ignoreBatteryOptimizations.request();
 
     final status = await checkPermissions();
     if (status.foregroundGranted) {

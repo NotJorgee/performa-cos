@@ -123,6 +123,8 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       showToast(context, 'Please enable device GPS / Location services.', error: true);
     } else if (!p.backgroundGranted) {
       showToast(context, 'Select "Allow all the time" in Location settings for background checks.', error: true);
+    } else if (!p.batteryOptimizationIgnored) {
+      showToast(context, 'Allow Unrestricted background battery so presence monitoring stays active.', error: true);
     }
   }
 
@@ -418,14 +420,14 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     final displayPresenceBadge = onLeave
         ? (status ?? 'EXCUSED')
         : presenceState == 'on_campus'
-            ? (t?['signal_stale'] == true ? 'SIGNAL STALE' : 'ON CAMPUS')
+            ? (t?['signal_stale'] == true ? 'LOST SIGNAL' : 'ON CAMPUS')
             : presenceState == 'off_campus'
                 ? 'OFF CAMPUS'
                 : (t?['is_work_suspended'] == true ? (status ?? 'HOLIDAY') : 'NOT DETECTED');
 
     final tone = switch (displayPresenceBadge) {
       'ON CAMPUS' => 'completed',
-      'SIGNAL STALE' => 'archived',
+      'LOST SIGNAL' => 'archived',
       'OFF CAMPUS' => 'inactive',
       _ => onLeave ? 'active' : 'pending',
     };
@@ -472,14 +474,14 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
               ),
               const SizedBox(height: 6),
               const MutedText(
-                'Grant "Allow all the time" location access so Performa-COS can verify your campus presence automatically every 5 minutes during duty hours (6:00 AM – 6:00 PM PHT).',
+                'Grant "Allow all the time" location access and Unrestricted background battery so campus presence keeps running even when cleared from Recent Apps (6:00 AM – 6:00 PM PHT).',
                 size: 12.5,
               ),
               const SizedBox(height: 10),
               ElevatedButton.icon(
                 onPressed: _enableBackgroundPresence,
                 icon: const Icon(Icons.verified_user_outlined, size: 17),
-                label: const Text('Enable Always-Allow Location'),
+                label: const Text('Enable Background Presence'),
               ),
             ],
           ),

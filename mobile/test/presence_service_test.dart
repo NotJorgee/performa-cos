@@ -128,7 +128,7 @@ void main() {
       );
     });
 
-    test('throttles steady on-campus pings to 30-minute heartbeat', () {
+    test('throttles steady on-campus pings to 15-minute heartbeat with jitter margin', () {
       expect(
         shouldDispatchPresencePing(
           previousState: 'on_campus',
@@ -142,7 +142,16 @@ void main() {
         shouldDispatchPresencePing(
           previousState: 'on_campus',
           nextState: 'on_campus',
-          lastPingUtc: now.subtract(const Duration(minutes: 30)),
+          lastPingUtc: now.subtract(const Duration(minutes: 14, seconds: 20)),
+          nowUtc: now,
+        ),
+        isTrue,
+      );
+      expect(
+        shouldDispatchPresencePing(
+          previousState: 'on_campus',
+          nextState: 'on_campus',
+          lastPingUtc: now.subtract(const Duration(minutes: 15)),
           nowUtc: now,
         ),
         isTrue,

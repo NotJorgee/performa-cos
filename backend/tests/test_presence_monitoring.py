@@ -137,8 +137,8 @@ class PresenceMonitoringTests(unittest.TestCase):
         self.assertIsNone(zara_log.last_longitude)
         self.assertEqual(zara_log.undertime_minutes, 0)
 
-        # Roster checked at 08:35 AM (25m after 8:10 AM ping — within 30m heartbeat, must NOT flag stale)
-        with patch.object(attendance, "get_pht_now", return_value=datetime.datetime(2026, 11, 30, 8, 35)):
+        # Roster checked at 08:25 AM (15m after 8:10 AM ping — within 20m Lost Signal threshold)
+        with patch.object(attendance, "get_pht_now", return_value=datetime.datetime(2026, 11, 30, 8, 25)):
             mid_roster = attendance.get_department_attendance_roster(
                 date="2026-11-30",
                 db=self.db,
@@ -147,8 +147,8 @@ class PresenceMonitoringTests(unittest.TestCase):
         ana_mid = next(r for r in mid_roster["roster"] if r["name"] == "Ana Cruz")
         self.assertFalse(ana_mid["signal_stale"])
 
-        # Roster checked at 12:35 PM (Ana last seen 8:10 AM > 40m -> Signal Stale!)
-        with patch.object(attendance, "get_pht_now", return_value=datetime.datetime(2026, 11, 30, 12, 35)):
+        # Roster checked at 08:35 AM (Ana last seen 8:10 AM -> 25m > 20m -> Lost Signal!)
+        with patch.object(attendance, "get_pht_now", return_value=datetime.datetime(2026, 11, 30, 8, 35)):
             roster_res = attendance.get_department_attendance_roster(
                 date="2026-11-30",
                 db=self.db,
@@ -159,6 +159,7 @@ class PresenceMonitoringTests(unittest.TestCase):
         self.assertEqual(names, ["Ana Cruz", "Zara Mendoza"])  # Strict A-Z sort
         ana_row, zara_row = roster_res["roster"]
         self.assertTrue(ana_row["signal_stale"])
+        self.assertEqual(ana_row["status"], "Lost Signal")
         self.assertIsNotNone(ana_row["last_latitude"])
         self.assertEqual(zara_row["presence_state"], "off_campus")
         self.assertIsNone(zara_row["last_latitude"])
