@@ -1,10 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../services/update_service.dart';
 import '../theme.dart';
 import 'common.dart';
 
-/// Displays an in-app update banner with live download progress and direct Android installer trigger.
+/// Displays an in-app update banner with live download progress and native PackageInstaller session support.
 class UpdateAvailableBanner extends StatefulWidget {
   const UpdateAvailableBanner({super.key, required this.updateInfo});
 
@@ -14,27 +17,119 @@ class UpdateAvailableBanner extends StatefulWidget {
   State<UpdateAvailableBanner> createState() => _UpdateAvailableBannerState();
 }
 
-class _UpdateAvailableBannerState extends State<UpdateAvailableBanner> {
+class _UpdateAvailableBannerState extends State<UpdateAvailableBanner> with WidgetsBindingObserver {
   bool _downloading = false;
+  bool _staging = false;
   double _progress = 0.0;
   String? _cachedApkPath;
   bool _needsInstallPermission = false;
+  bool _autoResumePending = false;
+  String? _statusMessage;
+  StreamSubscription<ApkInstallEvent>? _installSub;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _hydrateExistingApk();
+    _installSub = UpdateService.instance.onInstallStatus.listen((evt) {
+      if (!mounted) return;
+      if (evt.status == 'pending_user_action') {
+        setState(() {
+          _staging = false;
+          _statusMessage = 'Tap Update on the Android prompt to finish installing.';
+        });
+      } else if (evt.status == 'aborted') {
+        setState(() {
+          _staging = false;
+          _statusMessage = 'Installation cancelled. You can tap Install Downloaded Update to retry.';
+        });
+      } else if (evt.status == 'failed') {
+        setState(() {
+          _staging = false;
+          _statusMessage = evt.message.isNotEmpty
+              ? evt.message
+              : 'Direct install did not complete. Try downloading via browser below.';
+        });
+        showToast(context, _statusMessage!, error: true);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _installSub?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _hydrateExistingApk() async {
+    final existing = await UpdateService.instance.getExistingValidApkPath();
+    if (mounted && existing != null) {
+      setState(() => _cachedApkPath = existing);
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _autoResumePending && _cachedApkPath != null && !_staging) {
+      _checkAndAutoContinueInstall();
+    }
+  }
+
+  Future<void> _checkAndAutoContinueInstall() async {
+    try {
+      final info = await UpdateService.instance.getInstalledVersion();
+      if (!mounted) return;
+      if (info['canInstall'] == true) {
+        _autoResumePending = false;
+        await _installPath(_cachedApkPath!);
+      }
+    } catch (_) {
+      // User can still trigger manually from the button
+    }
+  }
+
+  Future<void> _installPath(String path) async {
+    setState(() {
+      _staging = true;
+      _statusMessage = 'Staging update package...';
+    });
+    try {
+      final res = await UpdateService.instance.installDownloadedApk(path);
+      if (!mounted) return;
+      if (res.status == 'needs_permission') {
+        setState(() {
+          _staging = false;
+          _needsInstallPermission = true;
+          _autoResumePending = true;
+          _statusMessage = 'Enable "Allow from this source", then return here.';
+        });
+        showToast(context, 'Allow "Install unknown apps" for PerformaCOS, then return.');
+      } else {
+        setState(() {
+          _staging = false;
+          _needsInstallPermission = false;
+          _autoResumePending = false;
+          _statusMessage = 'Preparing Android installer prompt...';
+        });
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _staging = false;
+        _statusMessage = e.toString();
+      });
+      showToast(context, e.toString(), error: true);
+    }
+  }
 
   Future<void> _startUpdate() async {
     final info = widget.updateInfo;
-    if (info == null || _downloading) return;
+    if (info == null || _downloading || _staging) return;
 
     if (_cachedApkPath != null) {
-      try {
-        final res = await UpdateService.instance.installDownloadedApk(_cachedApkPath!);
-        if (!mounted) return;
-        setState(() => _needsInstallPermission = res.status == 'needs_permission');
-        if (res.status == 'needs_permission') {
-          showToast(context, 'Allow "Install unknown apps" for PerformaCOS, then tap Install Update.');
-        }
-      } catch (e) {
-        if (mounted) showToast(context, e.toString(), error: true);
-      }
+      await _installPath(_cachedApkPath!);
       return;
     }
 
@@ -42,6 +137,7 @@ class _UpdateAvailableBannerState extends State<UpdateAvailableBanner> {
       _downloading = true;
       _progress = 0.0;
       _needsInstallPermission = false;
+      _statusMessage = null;
     });
 
     try {
@@ -56,14 +152,30 @@ class _UpdateAvailableBannerState extends State<UpdateAvailableBanner> {
         _downloading = false;
         _cachedApkPath = res.apkPath;
         _needsInstallPermission = res.status == 'needs_permission';
+        _autoResumePending = res.status == 'needs_permission';
+        _statusMessage = res.status == 'needs_permission'
+            ? 'Enable "Allow from this source", then return here.'
+            : 'Preparing Android installer prompt...';
       });
       if (res.status == 'needs_permission') {
-        showToast(context, 'Enable "Allow from this source", then tap Install Update.');
+        showToast(context, 'Enable "Allow from this source", then return to continue.');
       }
     } catch (e) {
       if (!mounted) return;
-      setState(() => _downloading = false);
+      setState(() {
+        _downloading = false;
+        _statusMessage = 'Update download failed: $e';
+      });
       showToast(context, 'Update download failed: $e', error: true);
+    }
+  }
+
+  Future<void> _openInBrowser() async {
+    final url = widget.updateInfo?.apkUrl ?? '';
+    if (url.isEmpty) return;
+    final uri = Uri.tryParse(url);
+    if (uri != null) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
     }
   }
 
@@ -139,7 +251,29 @@ class _UpdateAvailableBannerState extends State<UpdateAvailableBanner> {
               _progress > 0 ? 'Downloading PerformaCOS.apk... $pct%' : 'Connecting to server...',
               style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF1E40AF)),
             ),
+          ] else if (_staging) ...[
+            const SizedBox(height: 12),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: const LinearProgressIndicator(
+                minHeight: 7,
+                backgroundColor: Color(0xFFDBEAFE),
+                color: Color(0xFF1D4ED8),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              _statusMessage ?? 'Staging update package...',
+              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF1E40AF)),
+            ),
           ] else ...[
+            if (_statusMessage != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _statusMessage!,
+                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF1E40AF)),
+              ),
+            ],
             const SizedBox(height: 10),
             ElevatedButton.icon(
               onPressed: _startUpdate,
@@ -154,11 +288,19 @@ class _UpdateAvailableBannerState extends State<UpdateAvailableBanner> {
               ),
               label: Text(
                 _needsInstallPermission
-                    ? 'Install Downloaded Update'
+                    ? 'Grant Permission & Install Update'
                     : _cachedApkPath != null
                         ? 'Install Downloaded Update'
                         : 'Download & Update Now',
               ),
+            ),
+            TextButton(
+              onPressed: _openInBrowser,
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                foregroundColor: const Color(0xFF1D4ED8),
+              ),
+              child: const Text('Or download APK via browser', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
             ),
           ],
         ],

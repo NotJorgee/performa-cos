@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
 import 'api.dart';
+import 'presence_service.dart';
 
 bool isUpdateAvailable({required int installedBuild, required int latestBuild}) =>
     latestBuild > installedBuild;
@@ -36,20 +37,63 @@ class ApkInstallOutcome {
   final String apkPath;
 }
 
+class ApkInstallEvent {
+  const ApkInstallEvent({required this.status, this.message = ''});
+  final String status; // 'pending_user_action' | 'installed' | 'aborted' | 'failed'
+  final String message;
+}
+
 class UpdateService {
-  UpdateService._();
+  UpdateService._() {
+    if (_isAndroid) {
+      _channel.setMethodCallHandler((call) async {
+        if (call.method == 'onInstallStatus') {
+          final args = Map<String, dynamic>.from(call.arguments as Map? ?? const {});
+          _installStatusController.add(ApkInstallEvent(
+            status: (args['status'] ?? '').toString(),
+            message: (args['message'] ?? '').toString(),
+          ));
+        }
+      });
+    }
+  }
   static final UpdateService instance = UpdateService._();
 
   static const MethodChannel _channel = MethodChannel('ph.edu.evsu.performa_cos/updater');
+  final StreamController<ApkInstallEvent> _installStatusController =
+      StreamController<ApkInstallEvent>.broadcast();
+
+  Stream<ApkInstallEvent> get onInstallStatus => _installStatusController.stream;
 
   bool get _isAndroid => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
   Future<Map<String, dynamic>> getInstalledVersion() async {
     if (!_isAndroid) {
-      return {'versionName': '1.1.0', 'buildNumber': 6, 'canInstall': true};
+      return {'versionName': '1.1.2', 'buildNumber': 8, 'canInstall': true};
     }
     final info = await _channel.invokeMapMethod<String, dynamic>('getAppVersionInfo');
     return info ?? {'versionName': '1.0.0', 'buildNumber': 1, 'canInstall': true};
+  }
+
+  Future<bool> _isValidApkFile(File file) async {
+    if (!await file.exists()) return false;
+    final size = await file.length();
+    if (size < 1024 * 1024) return false;
+    final header = await file.openRead(0, 2).first;
+    return header.length >= 2 && header[0] == 0x50 && header[1] == 0x4B;
+  }
+
+  /// Returns an already-downloaded valid APK path if present (for example after returning from OS Settings).
+  Future<String?> getExistingValidApkPath() async {
+    if (!_isAndroid) return null;
+    try {
+      final path = await _channel.invokeMethod<String>('getApkTargetPath');
+      if (path == null || path.isEmpty) return null;
+      final file = File(path);
+      return await _isValidApkFile(file) ? path : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<AppUpdateInfo?> checkForUpdate() async {
@@ -124,9 +168,7 @@ class UpdateService {
       }
 
       // Verify genuine APK ZIP signature ('PK') & reasonable size (> 1 MB)
-      final size = await file.length();
-      final header = await file.openRead(0, 2).first;
-      if (size < 1024 * 1024 || header.length < 2 || header[0] != 0x50 || header[1] != 0x4B) {
+      if (!await _isValidApkFile(file)) {
         if (await file.exists()) await file.delete();
         throw Exception('Downloaded file is not a valid Android APK package.');
       }
@@ -138,6 +180,11 @@ class UpdateService {
   }
 
   Future<ApkInstallOutcome> installDownloadedApk(String apkPath) async {
+    final local = await getInstalledVersion();
+    if (local['canInstall'] == true) {
+      // Stop sticky location foreground service before committing PackageInstaller session so OS replacement never locks
+      await PresenceService.instance.pauseForUpdate();
+    }
     final res = await _channel.invokeMethod<String>('installApk', {'path': apkPath});
     return ApkInstallOutcome(
       status: res ?? 'launched',

@@ -404,12 +404,16 @@ class PresenceService {
     }
   }
 
-  Future<void> stopMonitoring() async {
+  Future<void> pauseForUpdate() async {
     if (!_isAndroidNative) return;
     final service = FlutterBackgroundService();
     if (await service.isRunning()) {
       service.invoke('stopService');
     }
+  }
+
+  Future<void> stopMonitoring() async {
+    await pauseForUpdate();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kLastStateKey);
     await prefs.remove(_kLastPingIsoKey);
