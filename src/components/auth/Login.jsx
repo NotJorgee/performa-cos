@@ -4,22 +4,6 @@ import evsuSeal from '../../assets/images/evsu-seal.png';
 import loginBg from '../../assets/images/login-bg.png';
 import { api } from '../../services/api';
 
-function AndroidIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
-      <path d="M17.523 15.3414c-.5511 0-.9993-.4486-.9993-1.0003s.4482-1.0003.9993-1.0003c.5511 0 .9993.4486.9993 1.0003s-.4482 1.0003-.9993 1.0003m-11.046 0c-.5511 0-.9993-.4486-.9993-1.0003s.4482-1.0003.9993-1.0003c.5511 0 .9993.4486.9993 1.0003s-.4482 1.0003-.9993 1.0003m11.4045-6.02l1.9973-3.4592a.416.416 0 00-.1521-.5676.416.416 0 00-.5676.1521l-2.0223 3.503C15.5902 8.4116 13.8533 8.125 12 8.125s-3.5902.2866-5.1368.8247L4.8409 5.4467a.4161.4161 0 00-.5676-.1521.4157.4157 0 00-.1521.5676l1.9973 3.4592C2.6889 11.1867.3438 14.6589 0 18.75h24c-.3438-4.0911-2.6889-7.5633-6.1185-9.4286" />
-    </svg>
-  );
-}
-
-function AppleIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
-      <path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.97 6.37c.62-.75 1.04-1.8 0.92-2.85-.9.04-1.99.6-2.63 1.35-.56.64-1.05 1.7-0.92 2.73 1.01.08 2.01-.48 2.63-1.23z" />
-    </svg>
-  );
-}
-
 export default function Login({
   onLogin = () => {},
   onForgotPassword = () => {},
@@ -229,39 +213,6 @@ export default function Login({
                 {isLoading && <span className="btn-spinner" aria-hidden="true" />}
               </button>
 
-              {/* Get The App Section */}
-              <div className="lv2-app-divider">
-                <span>Get the app</span>
-              </div>
-
-              <div className="lv2-app-buttons">
-                <a
-                  href="/downloads/PerformaCOS.apk"
-                  download="PerformaCOS.apk"
-                  className="lv2-app-btn"
-                  title="Download PerformaCOS for Android"
-                >
-                  <span className="lv2-app-btn-icon"><AndroidIcon /></span>
-                  <div className="lv2-app-btn-text">
-                    <span className="lv2-app-btn-sub">Get the app for</span>
-                    <span className="lv2-app-btn-title">Android</span>
-                  </div>
-                </a>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveLegalModal('ios')}
-                  className="lv2-app-btn"
-                  title="Install PerformaCOS on iOS"
-                >
-                  <span className="lv2-app-btn-icon"><AppleIcon /></span>
-                  <div className="lv2-app-btn-text">
-                    <span className="lv2-app-btn-sub">Get the app for</span>
-                    <span className="lv2-app-btn-title">iOS</span>
-                  </div>
-                </button>
-              </div>
-
               {/* Legal & About Footer */}
               <div className="lv2-footer">
                 <div className="lv2-legal-links">
@@ -309,7 +260,6 @@ export default function Login({
           <div className="lv2-modal-box" onClick={(e) => e.stopPropagation()}>
             <div className="lv2-modal-head">
               <h3 className="lv2-modal-title">
-                {activeLegalModal === 'ios' && 'PerformaCOS for iOS (iPhone & iPad)'}
                 {activeLegalModal === 'terms' && 'Terms and Conditions'}
                 {activeLegalModal === 'privacy' && 'Privacy Notice'}
                 {activeLegalModal === 'about' && 'About PerformaCOS'}
@@ -325,31 +275,6 @@ export default function Login({
             </div>
 
             <div className="lv2-modal-body">
-              {activeLegalModal === 'ios' && (
-                <div>
-                  <p style={{ marginBottom: '14px', fontSize: '0.95em' }}>
-                    You can install PerformaCOS directly on your iPhone or iPad like a regular app without going to the App Store:
-                  </p>
-                  <ol style={{ lineHeight: '1.7', paddingLeft: '22px', margin: '0 0 16px' }}>
-                    <li style={{ marginBottom: '8px' }}>
-                      Open this website in <strong>Safari</strong> on your device.
-                    </li>
-                    <li style={{ marginBottom: '8px' }}>
-                      Tap the <strong>Share</strong> button (the square icon with an arrow pointing up at the bottom of your screen).
-                    </li>
-                    <li style={{ marginBottom: '8px' }}>
-                      Scroll down the menu and tap <strong>"Add to Home Screen"</strong>.
-                    </li>
-                    <li style={{ marginBottom: '4px' }}>
-                      Tap <strong>"Add"</strong> in the top-right corner.
-                    </li>
-                  </ol>
-                  <p style={{ marginTop: '16px', padding: '12px 14px', background: '#f8fafc', borderRadius: '10px', border: '1px solid #e2e8f0', fontSize: '0.88em', color: '#475569', lineHeight: '1.55' }}>
-                    The PerformaCOS icon will appear on your home screen. Tapping it opens the app in full screen with easy camera access for Daily Accomplishment Reports (DAR) and campus attendance tracking.
-                  </p>
-                </div>
-              )}
-
               {activeLegalModal === 'terms' && (
                 <div>
                   <h4>1. Acceptance of Terms</h4>

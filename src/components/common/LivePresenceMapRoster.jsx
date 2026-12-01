@@ -429,7 +429,15 @@ export default function LivePresenceMapRoster({
       {/* 1.4fr : 1fr Split Panel */}
       <div className="live-presence-split-grid">
         {/* Left: Non-editable Campus Map */}
-        <div style={{ position: 'relative', minHeight: '500px', borderRight: '1px solid var(--line, #e2e8f0)' }}>
+        <div
+          style={{
+            position: 'relative',
+            zIndex: 1,
+            isolation: 'isolate',
+            minHeight: '500px',
+            borderRight: '1px solid var(--line, #e2e8f0)',
+          }}
+        >
           <div ref={mapContainerRef} style={{ width: '100%', height: '100%', minHeight: '500px' }} />
 
           {/* Floating Privacy / Legend Badge */}
