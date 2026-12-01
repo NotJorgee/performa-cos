@@ -1362,7 +1362,6 @@ def get_department_attendance_roster(
                 sub_status = "Lost Signal"
                 badge_type = "stale"
                 total_stale += 1
-                total_on_campus += 1
             elif effective_presence == "off_campus":
                 sub_status = "Off Campus"
                 badge_type = "off_campus"
@@ -1580,12 +1579,15 @@ def get_campus_attendance_overview(
             if not is_today_target or state == "off_campus":
                 dept_off_campus += 1
             else:
-                dept_on_campus += 1
                 u = user_by_id.get(a.user_id)
+                is_stale_u = False
                 if u:
                     u_shift = get_user_shift_schedule(u, db)
-                    if compute_signal_stale(a, pht_now, target_date, u_shift, makeup_by_uid.get(u.id)):
-                        dept_stale += 1
+                    is_stale_u = compute_signal_stale(a, pht_now, target_date, u_shift, makeup_by_uid.get(u.id))
+                if is_stale_u:
+                    dept_stale += 1
+                else:
+                    dept_on_campus += 1
 
         campus_present += dept_present
         campus_on_campus += dept_on_campus

@@ -338,8 +338,7 @@ export default function LivePresenceMapRoster({
     }
   };
 
-  const onCampusCount = roster.filter((r) => r.presence_state === 'on_campus').length;
-  const staleCount = roster.filter((r) => r.signal_stale).length;
+  const onCampusCount = roster.filter((r) => r.presence_state === 'on_campus' && !r.signal_stale).length;
 
   return (
     <div
@@ -481,20 +480,6 @@ export default function LivePresenceMapRoster({
                 >
                   {onCampusCount} On Campus Now
                 </span>
-                {staleCount > 0 && (
-                  <span
-                    style={{
-                      fontSize: '11.5px',
-                      fontWeight: 700,
-                      padding: '2px 9px',
-                      borderRadius: '999px',
-                      background: '#fef3c7',
-                      color: '#b45309',
-                    }}
-                  >
-                    {staleCount} Lost Signal (&gt;20m)
-                  </span>
-                )}
               </div>
               {lastSyncedLabel && (
                 <span style={{ fontSize: '11px', color: '#64748b' }}>Updated {lastSyncedLabel}</span>

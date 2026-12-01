@@ -160,6 +160,8 @@ class PresenceMonitoringTests(unittest.TestCase):
         ana_row, zara_row = roster_res["roster"]
         self.assertTrue(ana_row["signal_stale"])
         self.assertEqual(ana_row["status"], "Lost Signal")
+        self.assertEqual(roster_res["on_campus_now_count"], 0)
+        self.assertEqual(roster_res["stale_count"], 1)
         self.assertIsNotNone(ana_row["last_latitude"])
         self.assertEqual(zara_row["presence_state"], "off_campus")
         self.assertIsNone(zara_row["last_latitude"])
