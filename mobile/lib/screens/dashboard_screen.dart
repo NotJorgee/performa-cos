@@ -12,6 +12,7 @@ import '../widgets/app_shell.dart';
 import '../widgets/common.dart';
 import '../widgets/complete_profile_dialog.dart';
 import '../widgets/loading_buffer.dart';
+import '../widgets/location_warning_banner.dart';
 
 /// COS Employee dashboard (port of dashboard/EmployeeDashboard.jsx).
 class DashboardScreen extends StatefulWidget {
@@ -23,18 +24,38 @@ class DashboardScreen extends StatefulWidget {
 class _DashboardScreenState extends State<DashboardScreen> {
   Map<String, dynamic>? _metrics;
   Map<String, dynamic>? _today;
+  PresencePermissionStatus? _perms;
   StreamSubscription<Map<String, dynamic>?>? _presenceSub;
+  AppLifecycleListener? _lifecycle;
 
   @override
   void initState() {
     super.initState();
+    _checkPerms();
     _presenceSub = PresenceService.instance.onPresenceUpdated.listen((_) {
-      if (mounted) _load();
+      if (mounted) {
+        _checkPerms();
+        _load();
+      }
     });
+    _lifecycle = AppLifecycleListener(
+      onResume: () {
+        if (mounted) {
+          _checkPerms();
+          _load();
+        }
+      },
+    );
+  }
+
+  Future<void> _checkPerms() async {
+    final p = await PresenceService.instance.checkPermissions();
+    if (mounted) setState(() => _perms = p);
   }
 
   @override
   void dispose() {
+    _lifecycle?.dispose();
     _presenceSub?.cancel();
     super.dispose();
   }
@@ -118,8 +139,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
 
     return PageBody(
-      onRefresh: _load,
+      onRefresh: () async {
+        await _checkPerms();
+        await _load();
+      },
       children: [
+        LocationWarningBanner(perms: _perms),
         if (isProfileIncomplete)
           Container(
             margin: const EdgeInsets.only(bottom: 16),

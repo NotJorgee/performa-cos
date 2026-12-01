@@ -12,6 +12,7 @@ import '../utils/location.dart';
 import '../widgets/app_shell.dart';
 import '../widgets/common.dart';
 import '../widgets/confirm_dialog.dart';
+import '../widgets/location_warning_banner.dart';
 import '../widgets/predictive_text_field.dart';
 
 const leaveTypes = [
@@ -454,7 +455,8 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     Text note(String s, Color c) => Text(s, style: TextStyle(fontSize: 11.5, color: c, fontWeight: FontWeight.w600));
 
     return [
-      if (_perms != null && !_perms!.isFullyReady)
+      LocationWarningBanner(perms: _perms),
+      if (_perms != null && _perms!.locationEnabled && !_perms!.isFullyReady)
         AppCard(
           padding: const EdgeInsets.all(14),
           child: Column(
