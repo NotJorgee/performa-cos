@@ -8,6 +8,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.database import Base
 from app import models
+from app.main import get_mobile_app_version
 from app.routers import attendance
 from app.scheduler import finalize_daily_campus_presence
 
@@ -191,6 +192,13 @@ class PresenceMonitoringTests(unittest.TestCase):
         self.assertEqual(log.presence_state, "off_campus")
         self.assertIsNone(log.last_latitude)
         self.assertEqual(log.undertime_minutes, 0)
+
+    def test_mobile_version_endpoint_fields(self):
+        res = get_mobile_app_version()
+        self.assertEqual(res["latest_version"], "1.1.0")
+        self.assertEqual(res["latest_build"], 6)
+        self.assertTrue(res["apk_url"].endswith("/downloads/PerformaCOS.apk"))
+        self.assertNotIn("localhost", res["apk_url"])
 
 
 if __name__ == "__main__":

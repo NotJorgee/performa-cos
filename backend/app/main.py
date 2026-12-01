@@ -171,6 +171,23 @@ def root():
     }
 
 
+@app.get("/api/mobile/version")
+def get_mobile_app_version():
+    """Returns the latest released COS Android APK version and direct download URL."""
+    base = settings.frontend_base_url
+    if "localhost" in base or "127.0.0.1" in base:
+        default_apk_url = "https://performacos.onrender.com/downloads/PerformaCOS.apk"
+    else:
+        default_apk_url = f"{base}/downloads/PerformaCOS.apk"
+    apk_url = settings.MOBILE_APK_URL.strip() or default_apk_url
+    return {
+        "latest_version": settings.MOBILE_LATEST_VERSION,
+        "latest_build": settings.MOBILE_LATEST_BUILD,
+        "apk_url": apk_url,
+        "release_notes": settings.MOBILE_RELEASE_NOTES,
+    }
+
+
 @app.get("/api/health")
 def health_check(db: Session = Depends(get_db)):
     """Health check endpoint that verifies PostgreSQL connectivity."""

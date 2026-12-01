@@ -256,6 +256,10 @@ class Api {
   Future<dynamic> revokeSession(int id) => delete('/sessions/$id');
   Future<dynamic> revokeOtherSessions() => delete('/sessions/all/others');
 
+  // ---------------- App Version ----------------
+  Future<Map<String, dynamic>> mobileVersion() async =>
+      Map<String, dynamic>.from(await get('/mobile/version') as Map);
+
   // ---------------- Geofences ----------------
   Future<List<dynamic>> geofences() async {
     final res = await get('/geofences');

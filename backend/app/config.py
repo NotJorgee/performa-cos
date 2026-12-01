@@ -7,7 +7,11 @@ from typing import List, Union
 
 class Settings(BaseSettings):
     APP_NAME: str = "PerformaCOS Backend API"
-    APP_VERSION: str = "1.0.0"
+    APP_VERSION: str = "1.1.0"
+    MOBILE_LATEST_VERSION: str = "1.1.0"
+    MOBILE_LATEST_BUILD: int = 6
+    MOBILE_RELEASE_NOTES: str = "Added in-app self-updater, Location-Off alert banner, Recents persistence, and 15m/20m campus presence sync."
+    MOBILE_APK_URL: str = ""
     DEBUG: bool = True
     SQL_ECHO: bool = False
     APP_FRONTEND_URL: str = "https://localhost:5173"

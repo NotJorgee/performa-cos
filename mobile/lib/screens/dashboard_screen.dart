@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../services/api.dart';
 import '../services/presence_service.dart';
+import '../services/update_service.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import '../utils/format.dart';
@@ -13,6 +14,7 @@ import '../widgets/common.dart';
 import '../widgets/complete_profile_dialog.dart';
 import '../widgets/loading_buffer.dart';
 import '../widgets/location_warning_banner.dart';
+import '../widgets/update_available_banner.dart';
 
 /// COS Employee dashboard (port of dashboard/EmployeeDashboard.jsx).
 class DashboardScreen extends StatefulWidget {
@@ -25,6 +27,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Map<String, dynamic>? _metrics;
   Map<String, dynamic>? _today;
   PresencePermissionStatus? _perms;
+  AppUpdateInfo? _updateInfo;
+  String? _versionLabel;
   StreamSubscription<Map<String, dynamic>?>? _presenceSub;
   AppLifecycleListener? _lifecycle;
 
@@ -32,6 +36,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void initState() {
     super.initState();
     _checkPerms();
+    _checkUpdates();
     _presenceSub = PresenceService.instance.onPresenceUpdated.listen((_) {
       if (mounted) {
         _checkPerms();
@@ -46,6 +51,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
         }
       },
     );
+  }
+
+  Future<void> _checkUpdates() async {
+    final local = await UpdateService.instance.getInstalledVersion();
+    final update = await UpdateService.instance.checkForUpdate();
+    if (!mounted) return;
+    setState(() {
+      _versionLabel = 'v${local['versionName']} (Build ${local['buildNumber']})';
+      _updateInfo = update;
+    });
   }
 
   Future<void> _checkPerms() async {
@@ -141,10 +156,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return PageBody(
       onRefresh: () async {
         await _checkPerms();
+        await _checkUpdates();
         await _load();
       },
       children: [
         LocationWarningBanner(perms: _perms),
+        UpdateAvailableBanner(updateInfo: _updateInfo),
         if (isProfileIncomplete)
           Container(
             margin: const EdgeInsets.only(bottom: 16),
@@ -282,6 +299,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
             children: [for (final card in cards) SizedBox(width: width, child: card)],
           );
         }),
+        if (_versionLabel != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 18, bottom: 6),
+            child: Center(
+              child: Text(
+                'PerformaCOS $_versionLabel',
+                style: const TextStyle(fontSize: 11.5, color: AppColors.ink500, fontWeight: FontWeight.w500),
+              ),
+            ),
+          ),
       ],
     );
   }
