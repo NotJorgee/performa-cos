@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../services/api.dart';
 import '../../theme.dart';
@@ -69,6 +70,7 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       final res = await Api.instance.login(email, _password.text);
       final user = Map<String, dynamic>.from(res['user'] as Map);
+      TextInput.finishAutofillContext(shouldSave: true);
       _wakeUpTimer?.cancel();
       setState(() {
         _welcomeUser = user;
@@ -180,37 +182,46 @@ class _LoginScreenState extends State<LoginScreen> {
                                         style: const TextStyle(color: Colors.white, fontSize: 13.5, height: 1.4))),
                               ]),
                             ),
-                          const Text('Email Address or ID Number', style: label),
-                          const SizedBox(height: 6),
-                          TextField(
-                            controller: _email,
-                            keyboardType: TextInputType.text,
-                            autocorrect: false,
-                            autofillHints: const [AutofillHints.username],
-                            style: const TextStyle(color: Colors.white, fontSize: 16),
-                            cursorColor: Colors.white,
-                            onChanged: (_) => setState(() => _error = null),
-                            decoration: _decoration('enter user email/id', ok: _emailOk),
-                          ),
-                          const SizedBox(height: 16),
-                          const Text('Password', style: label),
-                          const SizedBox(height: 6),
-                          TextField(
-                            controller: _password,
-                            obscureText: !_showPassword,
-                            autofillHints: const [AutofillHints.password],
-                            style: const TextStyle(color: Colors.white, fontSize: 16),
-                            cursorColor: Colors.white,
-                            onChanged: (_) => setState(() => _error = null),
-                            onSubmitted: (_) => _submit(),
-                            decoration: _decoration('enter password',
-                                ok: _passwordOk,
-                                toggle: IconButton(
-                                  tooltip: _showPassword ? 'Hide password' : 'Show password',
-                                  icon: Icon(_showPassword ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-                                      color: const Color(0xCCFFFFFF), size: 20),
-                                  onPressed: () => setState(() => _showPassword = !_showPassword),
-                                )),
+                          AutofillGroup(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                const Text('Email Address or ID Number', style: label),
+                                const SizedBox(height: 6),
+                                TextField(
+                                  controller: _email,
+                                  keyboardType: TextInputType.text,
+                                  textInputAction: TextInputAction.next,
+                                  autocorrect: false,
+                                  autofillHints: const [AutofillHints.username],
+                                  style: const TextStyle(color: Colors.white, fontSize: 16),
+                                  cursorColor: Colors.white,
+                                  onChanged: (_) => setState(() => _error = null),
+                                  decoration: _decoration('enter user email/id', ok: _emailOk),
+                                ),
+                                const SizedBox(height: 16),
+                                const Text('Password', style: label),
+                                const SizedBox(height: 6),
+                                TextField(
+                                  controller: _password,
+                                  obscureText: !_showPassword,
+                                  textInputAction: TextInputAction.done,
+                                  autofillHints: const [AutofillHints.password],
+                                  style: const TextStyle(color: Colors.white, fontSize: 16),
+                                  cursorColor: Colors.white,
+                                  onChanged: (_) => setState(() => _error = null),
+                                  onSubmitted: (_) => _submit(),
+                                  decoration: _decoration('enter password',
+                                      ok: _passwordOk,
+                                      toggle: IconButton(
+                                        tooltip: _showPassword ? 'Hide password' : 'Show password',
+                                        icon: Icon(_showPassword ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                                            color: const Color(0xCCFFFFFF), size: 20),
+                                        onPressed: () => setState(() => _showPassword = !_showPassword),
+                                      )),
+                                ),
+                              ],
+                            ),
                           ),
                           Align(
                             alignment: Alignment.centerRight,
