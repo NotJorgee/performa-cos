@@ -74,17 +74,17 @@ Future<List<Campus>> _loadCachedCampuses(SharedPreferences prefs) async {
   final nowMs = DateTime.now().millisecondsSinceEpoch;
   final raw = prefs.getString(_kCachedCampusesKey);
 
-  // Refresh geofence polygons at most once every 6 hours to keep free-tier API traffic tiny
+  // Refresh geofence polygons at most once every 6 hours with a quick timeout so cold starts never block GPS pings
   if (raw == null || (nowMs - tsMs) > const Duration(hours: 6).inMilliseconds) {
     try {
-      final list = await Api.instance.geofences();
+      final list = await Api.instance.geofences().timeout(const Duration(seconds: 8));
       if (list.isNotEmpty) {
         await prefs.setString(_kCachedCampusesKey, jsonEncode(list));
         await prefs.setInt(_kCachedCampusesTsKey, nowMs);
         return list.map((e) => Campus.fromJson(Map<String, dynamic>.from(e as Map))).toList();
       }
     } catch (_) {
-      // Offline fallback to cached/default polygons below
+      // Offline or cold-start fallback to cached/default polygons below
     }
   }
 
@@ -98,6 +98,33 @@ Future<List<Campus>> _loadCachedCampuses(SharedPreferences prefs) async {
   }
 
   return defaultCampuses;
+}
+
+Future<Position?> _acquireBackgroundPosition() async {
+  // High/balanced first (8s), then Wi-Fi/cell triangulation fallback (8s), then last known fix
+  try {
+    return await Geolocator.getCurrentPosition(
+      locationSettings: const LocationSettings(
+        accuracy: LocationAccuracy.medium,
+        timeLimit: Duration(seconds: 8),
+      ),
+    );
+  } catch (_) {
+    try {
+      return await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.low,
+          timeLimit: Duration(seconds: 8),
+        ),
+      );
+    } catch (_) {
+      try {
+        return await Geolocator.getLastKnownPosition();
+      } catch (_) {
+        return null;
+      }
+    }
+  }
 }
 
 Future<void> _executeBackgroundCheck(ServiceInstance service) async {
@@ -156,23 +183,16 @@ Future<void> _executeBackgroundCheck(ServiceInstance service) async {
     return;
   }
 
-  Position? pos;
-  try {
-    pos = await Geolocator.getCurrentPosition(
-      locationSettings: const LocationSettings(
-        accuracy: LocationAccuracy.medium,
-        timeLimit: Duration(seconds: 10),
-      ),
-    );
-  } catch (_) {
-    try {
-      pos = await Geolocator.getLastKnownPosition();
-    } catch (_) {}
-  }
+  // Acquire GPS position and cached geofences in parallel so indoor Wi-Fi fixes & custom polygons resolve fast
+  final results = await Future.wait<dynamic>([
+    _acquireBackgroundPosition(),
+    _loadCachedCampuses(prefs),
+  ]);
+  final pos = results[0] as Position?;
+  final campuses = results[1] as List<Campus>;
 
   if (pos == null) return;
 
-  final campuses = await _loadCachedCampuses(prefs);
   final geo = verifyCoordinatesAgainstCampuses(pos.latitude, pos.longitude, campuses);
   final nextState = geo.isValid ? 'on_campus' : 'off_campus';
   final prevState = prefs.getString(_kLastStateKey) ?? 'not_detected';
@@ -195,6 +215,10 @@ Future<void> _executeBackgroundCheck(ServiceInstance service) async {
       );
       await prefs.setString(_kLastStateKey, nextState);
       await prefs.setString(_kLastPingIsoKey, nowUtc.toIso8601String());
+      service.invoke('presenceUpdated', {
+        'presence_state': nextState,
+        'geofence_site': geo.verifiedCampus?.name,
+      });
     } catch (_) {
       // Retain previous state so transition retries cleanly on the next 5-minute check
     }
@@ -216,15 +240,31 @@ Future<void> onPresenceServiceStart(ServiceInstance service) async {
   DartPluginRegistrant.ensureInitialized();
 
   Timer? periodic;
+  bool checking = false;
+
+  Future<void> runTick() async {
+    if (checking) return;
+    checking = true;
+    try {
+      await _executeBackgroundCheck(service);
+    } finally {
+      checking = false;
+    }
+  }
+
   service.on('stopService').listen((_) async {
     periodic?.cancel();
     await service.stopSelf();
   });
 
+  service.on('checkNow').listen((_) {
+    unawaited(runTick());
+  });
+
   // Immediate check shortly after start, then every 5 minutes
-  unawaited(_executeBackgroundCheck(service));
+  unawaited(runTick());
   periodic = Timer.periodic(presenceCheckInterval, (_) {
-    unawaited(_executeBackgroundCheck(service));
+    unawaited(runTick());
   });
 }
 
@@ -249,6 +289,11 @@ class PresenceService {
   static final PresenceService instance = PresenceService._();
 
   bool _configured = false;
+
+  Stream<Map<String, dynamic>?> get onPresenceUpdated {
+    if (!_isAndroidNative) return const Stream.empty();
+    return FlutterBackgroundService().on('presenceUpdated');
+  }
 
   Future<void> ensureConfigured() async {
     if (!_isAndroidNative || _configured) return;
@@ -332,12 +377,12 @@ class PresenceService {
 
     final status = await checkPermissions();
     if (status.foregroundGranted) {
-      await startIfEligible();
+      await startIfEligible(triggerCheckIfRunning: true);
     }
     return status;
   }
 
-  Future<void> startIfEligible() async {
+  Future<void> startIfEligible({bool triggerCheckIfRunning = false}) async {
     if (!_isAndroidNative) return;
     await ensureConfigured();
     final fg = await Permission.locationWhenInUse.status;
@@ -346,6 +391,8 @@ class PresenceService {
     final running = await service.isRunning();
     if (!running) {
       await service.startService();
+    } else if (triggerCheckIfRunning) {
+      service.invoke('checkNow');
     }
   }
 

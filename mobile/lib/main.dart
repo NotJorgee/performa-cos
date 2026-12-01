@@ -57,10 +57,16 @@ class _Root extends StatefulWidget {
 
 class _RootState extends State<_Root> {
   StreamSubscription<Uri>? _linkSub;
+  AppLifecycleListener? _lifecycle;
 
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(
+      onResume: () {
+        if (mounted) unawaited(AppScope.read(context).onAppResumed());
+      },
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final state = AppScope.read(context);
@@ -85,6 +91,7 @@ class _RootState extends State<_Root> {
 
   @override
   void dispose() {
+    _lifecycle?.dispose();
     _linkSub?.cancel();
     super.dispose();
   }

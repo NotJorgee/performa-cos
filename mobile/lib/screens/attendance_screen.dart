@@ -51,6 +51,8 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   bool _submittingLeave = false;
   bool _initialized = false;
   PresencePermissionStatus? _perms;
+  StreamSubscription<Map<String, dynamic>?>? _presenceSub;
+  AppLifecycleListener? _lifecycle;
 
   bool get _isWeekendMakeup => _start != null && (_start!.weekday == DateTime.saturday || _start!.weekday == DateTime.sunday);
   bool get _isNonWorkingMakeup => _isWeekendMakeup || (_selectedDateHoliday?['is_work_suspended'] == true);
@@ -79,6 +81,19 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   void initState() {
     super.initState();
     _clock = Timer.periodic(const Duration(seconds: 1), (_) => setState(() => _now = DateTime.now()));
+    _presenceSub = PresenceService.instance.onPresenceUpdated.listen((_) {
+      if (!mounted) return;
+      _state.invalidateCache('emp_att_today_');
+      _loadToday(silent: true);
+      _checkPerms();
+    });
+    _lifecycle = AppLifecycleListener(
+      onResume: () {
+        if (!mounted) return;
+        _checkPerms();
+        _loadToday(silent: true);
+      },
+    );
   }
 
   @override
@@ -119,6 +134,8 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
 
   @override
   void dispose() {
+    _lifecycle?.dispose();
+    _presenceSub?.cancel();
     _clock?.cancel();
     _reason.dispose();
     super.dispose();
@@ -182,6 +199,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       }
 
       setState(() => _punchAction = 'saving_in');
+      unawaited(PresenceService.instance.startIfEligible());
       final res = await Api.instance.presencePing(
         fix.latitude,
         fix.longitude,

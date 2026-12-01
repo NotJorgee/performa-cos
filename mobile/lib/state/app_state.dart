@@ -195,6 +195,11 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> onAppResumed() async {
+    if (!isAuthenticated || user?.role != cosEmployeeRole) return;
+    await PresenceService.instance.startIfEligible(triggerCheckIfRunning: true);
+  }
+
   void updateUser(CurrentUser next) {
     user = next;
     notifyListeners();

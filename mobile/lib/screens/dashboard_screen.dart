@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../services/api.dart';
@@ -21,6 +23,21 @@ class DashboardScreen extends StatefulWidget {
 class _DashboardScreenState extends State<DashboardScreen> {
   Map<String, dynamic>? _metrics;
   Map<String, dynamic>? _today;
+  StreamSubscription<Map<String, dynamic>?>? _presenceSub;
+
+  @override
+  void initState() {
+    super.initState();
+    _presenceSub = PresenceService.instance.onPresenceUpdated.listen((_) {
+      if (mounted) _load();
+    });
+  }
+
+  @override
+  void dispose() {
+    _presenceSub?.cancel();
+    super.dispose();
+  }
 
   String get _metricsKey => 'emp_dashboard_metrics_${AppScope.read(context).user?.id}';
   String get _todayKey => 'emp_att_today_${AppScope.read(context).user?.id}';
