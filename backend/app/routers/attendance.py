@@ -695,8 +695,8 @@ def attendance_presence_ping(
             "monitoring_window": _build_monitoring_window_payload(win, is_active_override=False),
         }
 
-    # For automated background pings outside monitoring hours/days, short-circuit gracefully
-    if source == "auto" and not win["is_active"]:
+    # Outside monitoring hours/days: never leave non-OT employees stuck in on_campus past 5:30 PM
+    if not win["is_active"] and (source == "auto" or (not win["is_weekend"] and not win["is_holiday_suspended"])):
         existing_log = (
             db.query(models.AttendanceLog)
             .filter(
@@ -705,7 +705,9 @@ def attendance_presence_ping(
             )
             .first()
         )
-        if existing_log and existing_log.presence_state == "on_campus":
+        if existing_log and (existing_log.presence_state == "on_campus" or (existing_log.time_in and existing_log.time_out is None)):
+            if existing_log.time_in and existing_log.time_out is None:
+                existing_log.time_out = existing_log.last_seen_at or existing_log.time_in
             existing_log.presence_state = "off_campus"
             existing_log.last_latitude = None
             existing_log.last_longitude = None
@@ -715,7 +717,7 @@ def attendance_presence_ping(
             "status": "outside_monitoring_window",
             "monitoring_active": False,
             "presence_state": "off_campus" if (existing_log and existing_log.time_in) else "not_detected",
-            "message": "Presence monitoring is currently paused outside active duty hours.",
+            "message": "Presence monitoring is currently paused outside active duty hours (5:30 PM cutoff unless Overtime is logged).",
             "monitoring_window": _build_monitoring_window_payload(win, is_active_override=False),
         }
 
@@ -749,6 +751,9 @@ def attendance_presence_ping(
             existing.is_geofence_verified = True
             existing.presence_source = source
             existing.undertime_minutes = 0
+            # Re-entering active shift clears an earlier mid-shift Left stamp so Arrived/Left stays consistent
+            if win["is_active"] and existing.time_out is not None:
+                existing.time_out = None
             if approved_makeup and not existing.is_overtime and is_ot_day:
                 existing.is_overtime = True
             if existing.is_overtime and existing.time_in:
@@ -916,8 +921,17 @@ def submit_after_hours_presence_log(
     )
 
     if mode == "FINISHING_SHIFT":
-        if existing and not getattr(existing, "duty_mode", None):
-            existing.duty_mode = "FINISHING_SHIFT"
+        now_mins = pht_now.hour * 60 + pht_now.minute
+        cutoff_mins = PRESENCE_MONITOR_END_HOUR * 60 + PRESENCE_MONITOR_END_MINUTE
+        if existing:
+            if not getattr(existing, "duty_mode", None):
+                existing.duty_mode = "FINISHING_SHIFT"
+            if now_mins >= cutoff_mins:
+                existing.presence_state = "off_campus"
+                existing.time_out = existing.time_out or existing.last_seen_at or pht_now
+                existing.last_latitude = None
+                existing.last_longitude = None
+                existing.last_accuracy = None
             db.commit()
         return {
             "status": "ok",
@@ -1628,10 +1642,21 @@ def get_department_attendance_roster(
                 "off_campus" if (att and att.time_out) else "not_detected"
             )
         )
-        # Historical rows or finalized rows are never left in live 'on_campus' state
+        now_mins_pht = pht_now.hour * 60 + pht_now.minute
+        cutoff_mins_pht = PRESENCE_MONITOR_END_HOUR * 60 + PRESENCE_MONITOR_END_MINUTE
+        att_duty_mode = getattr(att, "duty_mode", None) if att else None
+        in_active_ot_duty = bool(
+            att
+            and (att_duty_mode in ("OVERTIME", "WEEKEND_HOLIDAY") or makeup_req is not None)
+            and att.time_out is None
+        )
+        past_standard_cutoff = is_today_target and now_mins_pht >= cutoff_mins_pht and not in_active_ot_duty
+        already_left_shift = bool(att and att.time_out is not None and not in_active_ot_duty)
+
+        # Historical rows, stamped departures, or non-OT staff past 5:30 PM are never shown as live On Campus
         effective_presence = (
             "off_campus"
-            if (att and att.time_in and not is_today_target)
+            if (att and att.time_in and (not is_today_target or past_standard_cutoff or already_left_shift))
             else raw_presence
         )
         sig_stale = compute_signal_stale(att, pht_now, target_date, shift, makeup_req)

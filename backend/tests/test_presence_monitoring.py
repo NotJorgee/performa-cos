@@ -466,6 +466,57 @@ class PresenceMonitoringTests(unittest.TestCase):
             self.assertTrue(wk_exit_res["duty_completed"])
             self.assertFalse(wk_exit_res["monitoring_active"])
 
+    def test_non_ot_hard_cutoff_after_530pm_even_with_prior_exit_time(self):
+        # Employee arrives in morning, briefly exits at 5:26 PM, then pings manually inside campus at 5:28 PM
+        with patch.object(attendance, "get_pht_now", return_value=datetime.datetime(2026, 12, 2, 7, 45)):
+            attendance.attendance_presence_ping(
+                attendance.PresencePingRequest(latitude=11.0065, longitude=124.6075, source="auto"),
+                db=self.db,
+                current_user=self.emp_zara,
+            )
+        with patch.object(attendance, "get_pht_now", return_value=datetime.datetime(2026, 12, 2, 17, 26)):
+            attendance.attendance_presence_ping(
+                attendance.PresencePingRequest(latitude=11.0500, longitude=124.6500, source="auto"),
+                db=self.db,
+                current_user=self.emp_zara,
+            )
+        # Simulates stale row where presence_state became on_campus while time_out=05:26 PM remained set
+        row = self.db.query(models.AttendanceLog).filter_by(user_id=self.emp_zara.id).first()
+        row.presence_state = "on_campus"
+        row.last_latitude = 11.0065
+        row.last_longitude = 124.6075
+        self.db.commit()
+
+        # At 6:36 PM PHT (past 5:30 PM cutoff), roster must immediately treat non-OT employee as Off Campus & hide coords
+        evening = datetime.datetime(2026, 12, 2, 18, 36)
+        with patch.object(attendance, "get_pht_now", return_value=evening):
+            roster_res = attendance.get_department_attendance_roster(
+                date="2026-12-02",
+                department_id=self.emp_zara.department_id,
+                db=self.db,
+                current_user=self.hr_user,
+            )
+            zara_row = next(r for r in roster_res["roster"] if r["id"] == self.emp_zara.id)
+            self.assertEqual(zara_row["presence_state"], "off_campus")
+            self.assertEqual(zara_row["status"], "Off Campus")
+            self.assertIsNone(zara_row["last_latitude"])
+            self.assertIsNone(zara_row["last_longitude"])
+
+            # Scheduler also closes stale rows even when time_out was already populated
+            fin = finalize_daily_campus_presence(self.db)
+            self.assertEqual(fin["finalized_count"], 1)
+            self.db.refresh(row)
+            self.assertEqual(row.presence_state, "off_campus")
+            self.assertIsNone(row.last_latitude)
+
+            # Manual ping at 6:36 PM must NOT flip non-OT user back to on_campus
+            late_ping = attendance.attendance_presence_ping(
+                attendance.PresencePingRequest(latitude=11.0065, longitude=124.6075, source="manual"),
+                db=self.db,
+                current_user=self.emp_zara,
+            )
+            self.assertEqual(late_ping["status"], "outside_monitoring_window")
+
 
 if __name__ == "__main__":
     unittest.main()

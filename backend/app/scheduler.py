@@ -175,11 +175,16 @@ def finalize_daily_campus_presence(db: Session) -> dict:
     today_date = pht_now.date()
     now_mins = pht_now.hour * 60 + pht_now.minute
 
+    from sqlalchemy import or_
+
     open_logs = (
         db.query(models.AttendanceLog)
         .filter(
             models.AttendanceLog.time_in.isnot(None),
-            models.AttendanceLog.time_out.is_(None),
+            or_(
+                models.AttendanceLog.time_out.is_(None),
+                models.AttendanceLog.presence_state == "on_campus",
+            ),
             models.AttendanceLog.log_date <= today_date,
         )
         .all()
@@ -188,7 +193,7 @@ def finalize_daily_campus_presence(db: Session) -> dict:
     finalized_count = 0
     for log in open_logs:
         if log.log_date == today_date:
-            if getattr(log, "duty_mode", None) in ("OVERTIME", "WEEKEND_HOLIDAY"):
+            if getattr(log, "duty_mode", None) in ("OVERTIME", "WEEKEND_HOLIDAY") and log.time_out is None:
                 # Overtime & Weekend/Holiday tracking has no time hard cap; closes on campus exit
                 continue
             cutoff_mins = 17 * 60 + 30
@@ -196,14 +201,16 @@ def finalize_daily_campus_presence(db: Session) -> dict:
                 continue
 
         final_ts = log.last_seen_at or log.time_in
-        log.time_out = final_ts
+        if log.time_out is None:
+            log.time_out = final_ts
         log.presence_state = "off_campus"
         log.last_latitude = None
         log.last_longitude = None
         log.last_accuracy = None
         log.undertime_minutes = 0
-        if log.is_overtime and log.time_in and final_ts:
-            log.overtime_hours = max(0.0, round((final_ts - log.time_in).total_seconds() / 3600.0, 2))
+        if log.is_overtime and log.time_in and (log.time_out or final_ts):
+            out_ts = log.time_out or final_ts
+            log.overtime_hours = max(0.0, round((out_ts - log.time_in).total_seconds() / 3600.0, 2))
         finalized_count += 1
 
     if finalized_count > 0:
