@@ -69,7 +69,7 @@ class UpdateService {
 
   Future<Map<String, dynamic>> getInstalledVersion() async {
     if (!_isAndroid) {
-      return {'versionName': '1.2.1', 'buildNumber': 12, 'canInstall': true};
+      return {'versionName': '1.2.2', 'buildNumber': 13, 'canInstall': true};
     }
     final info = await _channel.invokeMapMethod<String, dynamic>('getAppVersionInfo');
     return info ?? {'versionName': '1.0.0', 'buildNumber': 1, 'canInstall': true};
@@ -83,11 +83,14 @@ class UpdateService {
     return header.length >= 2 && header[0] == 0x50 && header[1] == 0x4B;
   }
 
-  /// Returns an already-downloaded valid APK path if present (for example after returning from OS Settings).
-  Future<String?> getExistingValidApkPath() async {
-    if (!_isAndroid) return null;
+  /// Returns an already-downloaded valid APK path ONLY if its packageName and build code match [expectedBuild].
+  Future<String?> getExistingValidApkPath({required int expectedBuild}) async {
+    if (!_isAndroid || expectedBuild <= 0) return null;
     try {
-      final path = await _channel.invokeMethod<String>('getApkTargetPath');
+      final path = await _channel.invokeMethod<String>(
+        'getValidCachedApkPath',
+        {'expectedBuild': expectedBuild},
+      );
       if (path == null || path.isEmpty) return null;
       final file = File(path);
       return await _isValidApkFile(file) ? path : null;
@@ -131,9 +134,13 @@ class UpdateService {
 
   Future<ApkInstallOutcome> downloadAndInstallUpdate(
     String apkUrl, {
+    required int expectedBuild,
     required void Function(double progress) onProgress,
   }) async {
-    final targetPath = await _channel.invokeMethod<String>('getApkTargetPath');
+    final targetPath = await _channel.invokeMethod<String>(
+      'getApkTargetPath',
+      {'expectedBuild': expectedBuild},
+    );
     if (targetPath == null || targetPath.isEmpty) {
       throw Exception('Unable to resolve cache directory for update.');
     }
@@ -143,9 +150,15 @@ class UpdateService {
       await file.delete();
     }
 
+    // Cache-bust CDN/proxy layers so the exact APK matching expectedBuild is fetched
+    final rawUri = Uri.parse(apkUrl);
+    final downloadUri = rawUri.replace(
+      queryParameters: {...rawUri.queryParameters, 'v': '$expectedBuild'},
+    );
+
     final client = http.Client();
     try {
-      final req = http.Request('GET', Uri.parse(apkUrl));
+      final req = http.Request('GET', downloadUri);
       final streamed = await client.send(req).timeout(const Duration(seconds: 45));
       if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
         throw Exception('Server returned HTTP ${streamed.statusCode} while downloading update.');
@@ -171,6 +184,18 @@ class UpdateService {
       if (!await _isValidApkFile(file)) {
         if (await file.exists()) await file.delete();
         throw Exception('Downloaded file is not a valid Android APK package.');
+      }
+
+      // Verify the downloaded APK archive actually contains expectedBuild
+      final matchesBuild = await _channel.invokeMethod<bool>(
+        'validateApkBuild',
+        {'path': targetPath, 'expectedBuild': expectedBuild},
+      );
+      if (matchesBuild != true) {
+        if (await file.exists()) await file.delete();
+        throw Exception(
+          'Downloaded APK did not match Build $expectedBuild yet. Please wait a minute for deployment and retry.',
+        );
       }
     } finally {
       client.close();

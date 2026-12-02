@@ -46,6 +46,7 @@ class MainActivity : FlutterActivity() {
                         } else {
                             true
                         }
+                        cleanupStaleApks(maxInstalledOrBelow = buildNum)
                         result.success(
                             mapOf(
                                 "versionName" to (pInfo.versionName ?: "1.0.0"),
@@ -59,10 +60,50 @@ class MainActivity : FlutterActivity() {
                 }
 
                 "getApkTargetPath" -> {
+                    val expectedBuild = call.argument<Int>("expectedBuild") ?: 0
                     val dir = File(cacheDir, "apk_updates")
                     if (!dir.exists()) dir.mkdirs()
-                    val apkFile = File(dir, "PerformaCOS-update.apk")
+                    val fileName = if (expectedBuild > 0) "PerformaCOS-b$expectedBuild.apk" else "PerformaCOS-update.apk"
+                    dir.listFiles()?.forEach { f ->
+                        if (f.name != fileName) {
+                            try { f.delete() } catch (_: Exception) {}
+                        }
+                    }
+                    val apkFile = File(dir, fileName)
                     result.success(apkFile.absolutePath)
+                }
+
+                "getValidCachedApkPath" -> {
+                    val expectedBuild = call.argument<Int>("expectedBuild") ?: 0
+                    val dir = File(cacheDir, "apk_updates")
+                    if (!dir.exists() || expectedBuild <= 0) {
+                        result.success(null)
+                        return@setMethodCallHandler
+                    }
+                    val target = File(dir, "PerformaCOS-b$expectedBuild.apk")
+                    if (isApkValidForBuild(target, expectedBuild)) {
+                        result.success(target.absolutePath)
+                    } else {
+                        dir.listFiles()?.forEach { f ->
+                            try { f.delete() } catch (_: Exception) {}
+                        }
+                        result.success(null)
+                    }
+                }
+
+                "validateApkBuild" -> {
+                    val path = call.argument<String>("path")
+                    val expectedBuild = call.argument<Int>("expectedBuild") ?: 0
+                    if (path.isNullOrBlank() || expectedBuild <= 0) {
+                        result.success(false)
+                        return@setMethodCallHandler
+                    }
+                    val file = File(path)
+                    val ok = isApkValidForBuild(file, expectedBuild)
+                    if (!ok && file.exists()) {
+                        try { file.delete() } catch (_: Exception) {}
+                    }
+                    result.success(ok)
                 }
 
                 "installApk" -> {
@@ -158,6 +199,36 @@ class MainActivity : FlutterActivity() {
 
                 else -> result.notImplemented()
             }
+        }
+    }
+
+    private fun isApkValidForBuild(file: File, expectedBuild: Int): Boolean {
+        if (!file.exists() || file.length() < 1024 * 1024) return false
+        return try {
+            val archiveInfo = packageManager.getPackageArchiveInfo(file.absolutePath, 0) ?: return false
+            val archiveBuild = PackageInfoCompat.getLongVersionCode(archiveInfo).toInt()
+            archiveInfo.packageName == packageName && archiveBuild == expectedBuild
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun cleanupStaleApks(maxInstalledOrBelow: Int) {
+        try {
+            val dir = File(cacheDir, "apk_updates")
+            if (!dir.exists()) return
+            dir.listFiles()?.forEach { file ->
+                if (file.name == "PerformaCOS-update.apk") {
+                    file.delete()
+                } else {
+                    val archiveInfo = try { packageManager.getPackageArchiveInfo(file.absolutePath, 0) } catch (_: Exception) { null }
+                    val buildCode = archiveInfo?.let { PackageInfoCompat.getLongVersionCode(it).toInt() } ?: 0
+                    if (archiveInfo == null || archiveInfo.packageName != packageName || buildCode <= maxInstalledOrBelow) {
+                        file.delete()
+                    }
+                }
+            }
+        } catch (_: Exception) {
         }
     }
 

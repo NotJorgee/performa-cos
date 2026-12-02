@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../services/update_service.dart';
 import '../theme.dart';
@@ -63,9 +62,24 @@ class _UpdateAvailableBannerState extends State<UpdateAvailableBanner> with Widg
     super.dispose();
   }
 
+  @override
+  void didUpdateWidget(covariant UpdateAvailableBanner oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.updateInfo?.latestBuild != widget.updateInfo?.latestBuild) {
+      _cachedApkPath = null;
+      _needsInstallPermission = false;
+      _statusMessage = null;
+      _hydrateExistingApk();
+    }
+  }
+
   Future<void> _hydrateExistingApk() async {
-    final existing = await UpdateService.instance.getExistingValidApkPath();
-    if (mounted && existing != null) {
+    final expectedBuild = widget.updateInfo?.latestBuild ?? 0;
+    if (expectedBuild <= 0) return;
+    final existing = await UpdateService.instance.getExistingValidApkPath(
+      expectedBuild: expectedBuild,
+    );
+    if (mounted) {
       setState(() => _cachedApkPath = existing);
     }
   }
@@ -143,6 +157,7 @@ class _UpdateAvailableBannerState extends State<UpdateAvailableBanner> with Widg
     try {
       final res = await UpdateService.instance.downloadAndInstallUpdate(
         info.apkUrl,
+        expectedBuild: info.latestBuild,
         onProgress: (p) {
           if (mounted) setState(() => _progress = p);
         },
@@ -167,15 +182,6 @@ class _UpdateAvailableBannerState extends State<UpdateAvailableBanner> with Widg
         _statusMessage = 'Update download failed: $e';
       });
       showToast(context, 'Update download failed: $e', error: true);
-    }
-  }
-
-  Future<void> _openInBrowser() async {
-    final url = widget.updateInfo?.apkUrl ?? '';
-    if (url.isEmpty) return;
-    final uri = Uri.tryParse(url);
-    if (uri != null) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
     }
   }
 
@@ -293,14 +299,6 @@ class _UpdateAvailableBannerState extends State<UpdateAvailableBanner> with Widg
                         ? 'Install Downloaded Update'
                         : 'Download & Update Now',
               ),
-            ),
-            TextButton(
-              onPressed: _openInBrowser,
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                foregroundColor: const Color(0xFF1D4ED8),
-              ),
-              child: const Text('Or download APK via browser', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
             ),
           ],
         ],
