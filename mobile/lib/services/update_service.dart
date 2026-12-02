@@ -70,7 +70,7 @@ class UpdateService {
 
   Future<Map<String, dynamic>> getInstalledVersion() async {
     if (!_isAndroid) {
-      return {'versionName': '1.3.0', 'buildNumber': 14, 'canInstall': true};
+      return {'versionName': '1.3.1', 'buildNumber': 15, 'canInstall': true};
     }
     final info = await _channel.invokeMapMethod<String, dynamic>('getAppVersionInfo');
     final resolved = info ?? {'versionName': '1.0.0', 'buildNumber': 1, 'canInstall': true};
