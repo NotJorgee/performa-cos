@@ -7,10 +7,10 @@ from typing import List, Union
 
 class Settings(BaseSettings):
     APP_NAME: str = "PerformaCOS Backend API"
-    APP_VERSION: str = "1.2.0"
-    MOBILE_LATEST_VERSION: str = "1.2.0"
-    MOBILE_LATEST_BUILD: int = 11
-    MOBILE_RELEASE_NOTES: str = "Movement-based tracking (~30s exit detection), shift-matched hours (6:45/7:45 AM - 5:30 PM), 5:15 PM Overtime photo prompt, and Weekend/Holiday duty verification."
+    APP_VERSION: str = "1.2.1"
+    MOBILE_LATEST_VERSION: str = "1.2.1"
+    MOBILE_LATEST_BUILD: int = 12
+    MOBILE_RELEASE_NOTES: str = "15s movement-based tracking (30m drift filter, 15s web map sync), shift-matched hours (6:45/7:45 AM - 5:30 PM), 5:15 PM Overtime photo prompt, and Weekend/Holiday duty verification."
     MOBILE_APK_URL: str = ""
     DEBUG: bool = True
     SQL_ECHO: bool = False
