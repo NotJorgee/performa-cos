@@ -50,7 +50,7 @@ const int overtimePromptMinutePht = 15;
 const double movementDistanceFilterMeters = 30.0;
 const Duration insideCampusHeartbeat = Duration(minutes: 15);
 const Duration _heartbeatJitterMargin = Duration(seconds: 45);
-const Duration _minMovementPingGap = Duration(seconds: 45);
+const Duration _minMovementPingGap = Duration(seconds: 15);
 
 bool get _isAndroidNative => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
@@ -509,7 +509,7 @@ Future<void> onPresenceServiceStart(ServiceInstance service) async {
       locationSettings: AndroidSettings(
         accuracy: LocationAccuracy.medium,
         distanceFilter: movementDistanceFilterMeters.toInt(),
-        intervalDuration: const Duration(seconds: 30),
+        intervalDuration: const Duration(seconds: 15),
       ),
     ).listen(
       (pos) => unawaited(runCheck(streamPos: pos)),

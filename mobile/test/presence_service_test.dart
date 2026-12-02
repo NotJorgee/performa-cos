@@ -213,7 +213,7 @@ void main() {
       );
     });
 
-    test('pings immediately inside campus after >= 30m movement (post 45s debounce), throttles stationary to 15m', () {
+    test('pings immediately inside campus after >= 30m movement (post 15s debounce), throttles stationary to 15m', () {
       // Stationary (same coords, only 2m elapsed) -> skip
       expect(
         shouldDispatchPresencePing(
