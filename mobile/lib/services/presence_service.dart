@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/geofence.dart';
 import 'after_hours_service.dart';
 import 'api.dart';
+import 'local_notifications_service.dart';
 
 const _kCachedCampusesKey = 'presence_cached_campuses_v1';
 const _kCachedCampusesTsKey = 'presence_cached_campuses_ts_v1';
@@ -25,6 +26,10 @@ const _kHolidaySuspendedDateKey = 'presence_holiday_suspended_date_v1';
 const _kContractInactiveKey = 'presence_contract_inactive_v1';
 const _kIsMaintenanceKey = 'presence_is_maintenance_v1';
 const _kLastNotifSignatureKey = 'presence_last_notif_sig_v1';
+const _kHasTimedInDateKey = 'presence_has_timed_in_date_v1';
+const _kDarSubmittedDateKey = 'presence_dar_submitted_date_v1';
+const _kLastBgAlertSyncIsoKey = 'presence_last_bg_alert_sync_iso_v1';
+const kInstalledBuildPrefKey = 'presence_installed_build_v1';
 
 Future<void> _setForegroundNoticeIfChanged(
   ServiceInstance service,
@@ -403,6 +408,24 @@ Future<bool> _executeBackgroundCheck(
         await prefs.remove(_kLastPingLngKey);
       }
       final dutyCompleted = resp['duty_completed'] == true;
+      final transition = (resp['transition'] ?? '').toString();
+      final siteName = (resp['geofence_site'] ?? geo.verifiedCampus?.name ?? 'EVSU Campus').toString();
+
+      if (transition == 'entered_campus' && nextState == 'on_campus') {
+        await prefs.setString(_kHasTimedInDateKey, todayIso);
+        await LocalNotificationsService.instance.notifyArrivalOnce(
+          todayIso: todayIso,
+          siteName: siteName,
+          detectedTime: resp['first_detected_at']?.toString(),
+        );
+      } else if (transition == 'exited_campus' && resp['time_out'] != null) {
+        await LocalNotificationsService.instance.notifyDepartureOnce(
+          todayIso: todayIso,
+          siteName: siteName,
+          leftTime: resp['time_out']?.toString(),
+        );
+      }
+
       service.invoke('presenceUpdated', {
         'presence_state': nextState,
         'geofence_site': geo.verifiedCampus?.name,
@@ -431,6 +454,19 @@ Future<bool> _executeBackgroundCheck(
   } else if (nextState == 'on_campus') {
     effectiveState = 'on_campus';
   }
+
+  // Daily 4:45 PM weekday reminder if checked in today without a submitted DAR
+  await LocalNotificationsService.instance.notifyDarReminderIfDue(
+    phtNow: pht,
+    todayIso: todayIso,
+    hasTimedInToday: prefs.getString(_kHasTimedInDateKey) == todayIso || effectiveState == 'on_campus',
+    darSubmittedToday: prefs.getString(_kDarSubmittedDateKey) == todayIso,
+    isHolidaySuspendedToday: isHolidaySuspended,
+    contractInactive: contractInactive,
+  );
+
+  // Piggyback backend alert sync & update check every 15 minutes during active daytime window
+  unawaited(_syncBackgroundAlertsIfDue(prefs, user, pht, todayIso, isHolidaySuspended, contractInactive));
 
   // Weekday 5:15 PM Overtime notification if still inside campus without answered prompt
   if (shouldTriggerOvertimePrompt(
@@ -462,6 +498,65 @@ Future<bool> _executeBackgroundCheck(
         : 'Off Campus · RA 10173 Privacy Guard Active',
   );
   return true;
+}
+
+Future<void> _syncBackgroundAlertsIfDue(
+  SharedPreferences prefs,
+  Map<String, dynamic> user,
+  DateTime pht,
+  String todayIso,
+  bool isHolidaySuspended,
+  bool contractInactive,
+) async {
+  final lastIso = prefs.getString(_kLastBgAlertSyncIsoKey);
+  final lastUtc = lastIso != null ? DateTime.tryParse(lastIso) : null;
+  final nowUtc = DateTime.now().toUtc();
+  if (lastUtc != null && nowUtc.difference(lastUtc) < const Duration(minutes: 15)) {
+    return;
+  }
+  await prefs.setString(_kLastBgAlertSyncIsoKey, nowUtc.toIso8601String());
+
+  final rawId = user['id'];
+  final userId = rawId is num ? rawId.toInt() : int.tryParse('$rawId');
+  if (userId != null) {
+    try {
+      final list = await Api.instance.notifications().timeout(const Duration(seconds: 10));
+      final items = list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+      await LocalNotificationsService.instance.syncBackendNotifications(items, userId: userId);
+    } catch (_) {}
+  }
+
+  try {
+    final today = await Api.instance.attendanceToday().timeout(const Duration(seconds: 10));
+    final hasTimedIn = today['has_timed_in'] == true;
+    final darSubmitted = today['dar_submitted'] == true;
+    if (hasTimedIn) await prefs.setString(_kHasTimedInDateKey, todayIso);
+    if (darSubmitted) await prefs.setString(_kDarSubmittedDateKey, todayIso);
+
+    await LocalNotificationsService.instance.notifyDarReminderIfDue(
+      phtNow: pht,
+      todayIso: todayIso,
+      hasTimedInToday: hasTimedIn,
+      darSubmittedToday: darSubmitted,
+      isHolidaySuspendedToday: isHolidaySuspended,
+      contractInactive: contractInactive,
+    );
+  } catch (_) {}
+
+  final installedBuild = prefs.getInt(kInstalledBuildPrefKey) ?? 0;
+  if (installedBuild > 0) {
+    try {
+      final remote = await Api.instance.mobileVersion().timeout(const Duration(seconds: 10));
+      final latestBuild = (remote['latest_build'] as num?)?.toInt() ?? 0;
+      final latestVersion = (remote['latest_version'] ?? '').toString();
+      if (latestBuild > installedBuild && latestVersion.isNotEmpty) {
+        await LocalNotificationsService.instance.notifyUpdateAvailableOnce(
+          latestBuild: latestBuild,
+          latestVersion: latestVersion,
+        );
+      }
+    } catch (_) {}
+  }
 }
 
 @pragma('vm:entry-point')
@@ -575,7 +670,18 @@ Future<void> onPresenceServiceStart(ServiceInstance service) async {
       hasActiveOvertimeToday: hasActiveOvertime,
       alreadyAnsweredToday: alreadyAnsweredToday,
     );
-    if (heartbeatDue || otPromptDue) {
+    final darReminderDue = shouldTriggerDarReminder(
+      phtNow: pht,
+      hasTimedInToday: prefs.getString(_kHasTimedInDateKey) == todayIso || lastState == 'on_campus',
+      darSubmittedToday: prefs.getString(_kDarSubmittedDateKey) == todayIso,
+      alreadySentToday: false,
+      isHolidaySuspendedToday: isHolidaySuspended,
+      contractInactive: contractInactive,
+    );
+    final lastBgIso = prefs.getString(_kLastBgAlertSyncIsoKey);
+    final lastBgUtc = lastBgIso != null ? DateTime.tryParse(lastBgIso) : null;
+    final bgAlertsDue = lastBgUtc == null || nowUtc.difference(lastBgUtc) >= const Duration(minutes: 15);
+    if (heartbeatDue || otPromptDue || darReminderDue || bgAlertsDue) {
       await runCheck();
     }
   }
@@ -681,10 +787,27 @@ class PresenceService {
       await prefs.remove(_kHolidaySuspendedDateKey);
     }
     await prefs.setBool(_kContractInactiveKey, today['is_contract_active'] == false);
+    if (today['has_timed_in'] == true) {
+      await prefs.setString(_kHasTimedInDateKey, todayIso);
+    }
+    if (today['dar_submitted'] == true) {
+      await prefs.setString(_kDarSubmittedDateKey, todayIso);
+    } else if (prefs.getString(_kDarSubmittedDateKey) == todayIso) {
+      await prefs.remove(_kDarSubmittedDateKey);
+    }
 
     final stateStr = (today['presence_state'] ?? '').toString();
     if (stateStr == 'on_campus' || stateStr == 'off_campus' || stateStr == 'not_detected') {
       await prefs.setString(_kLastStateKey, stateStr);
+    }
+  }
+
+  Future<void> markDarSubmittedToday() async {
+    final prefs = await SharedPreferences.getInstance();
+    final todayIso = phtIsoDate(currentPhtNow());
+    await prefs.setString(_kDarSubmittedDateKey, todayIso);
+    if (_isAndroidNative) {
+      await LocalNotificationsService.instance.cancel(LocalNotificationsService.darReminderNotifId);
     }
   }
 

@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 
 import '../services/api.dart';
+import '../services/presence_service.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import '../utils/geofence.dart';
@@ -209,6 +212,7 @@ class _DailyReportScreenState extends State<DailyReportScreen> {
         'photo_hash': meta.hash,
       });
       if (!mounted) return;
+      unawaited(PresenceService.instance.markDarSubmittedToday());
       final state = AppScope.read(context);
       state.invalidateCache('emp_dashboard_metrics_');
       state.invalidateCache('dtr_logs_');

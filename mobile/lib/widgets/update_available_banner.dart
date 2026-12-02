@@ -36,19 +36,19 @@ class _UpdateAvailableBannerState extends State<UpdateAvailableBanner> with Widg
       if (evt.status == 'pending_user_action') {
         setState(() {
           _staging = false;
-          _statusMessage = 'Tap Update on the Android prompt to finish installing.';
+          _statusMessage = 'Tap Update on the prompt to finish.';
         });
       } else if (evt.status == 'aborted') {
         setState(() {
           _staging = false;
-          _statusMessage = 'Installation cancelled. You can tap Install Downloaded Update to retry.';
+          _statusMessage = 'Update cancelled. Tap below whenever you are ready to try again.';
         });
       } else if (evt.status == 'failed') {
         setState(() {
           _staging = false;
           _statusMessage = evt.message.isNotEmpty
               ? evt.message
-              : 'Direct install did not complete. Try downloading via browser below.';
+              : 'Could not complete the update. Please try again.';
         });
         showToast(context, _statusMessage!, error: true);
       }
@@ -107,7 +107,7 @@ class _UpdateAvailableBannerState extends State<UpdateAvailableBanner> with Widg
   Future<void> _installPath(String path) async {
     setState(() {
       _staging = true;
-      _statusMessage = 'Staging update package...';
+      _statusMessage = 'Preparing update...';
     });
     try {
       final res = await UpdateService.instance.installDownloadedApk(path);
@@ -117,15 +117,15 @@ class _UpdateAvailableBannerState extends State<UpdateAvailableBanner> with Widg
           _staging = false;
           _needsInstallPermission = true;
           _autoResumePending = true;
-          _statusMessage = 'Enable "Allow from this source", then return here.';
+          _statusMessage = 'Turn on "Allow from this source", then come back here.';
         });
-        showToast(context, 'Allow "Install unknown apps" for PerformaCOS, then return.');
+        showToast(context, 'Turn on "Allow from this source" for PerformaCOS, then come back.');
       } else {
         setState(() {
           _staging = false;
           _needsInstallPermission = false;
           _autoResumePending = false;
-          _statusMessage = 'Preparing Android installer prompt...';
+          _statusMessage = 'Installing update...';
         });
       }
     } catch (e) {
@@ -169,11 +169,11 @@ class _UpdateAvailableBannerState extends State<UpdateAvailableBanner> with Widg
         _needsInstallPermission = res.status == 'needs_permission';
         _autoResumePending = res.status == 'needs_permission';
         _statusMessage = res.status == 'needs_permission'
-            ? 'Enable "Allow from this source", then return here.'
-            : 'Preparing Android installer prompt...';
+            ? 'Turn on "Allow from this source", then come back here.'
+            : 'Installing update...';
       });
       if (res.status == 'needs_permission') {
-        showToast(context, 'Enable "Allow from this source", then return to continue.');
+        showToast(context, 'Turn on "Allow from this source", then come back to finish updating.');
       }
     } catch (e) {
       if (!mounted) return;
@@ -221,12 +221,12 @@ class _UpdateAvailableBannerState extends State<UpdateAvailableBanner> with Widg
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'App Update Available: v${info.latestVersion}',
+                      'New App Update Available (v${info.latestVersion})',
                       style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: Color(0xFF1E3A8A)),
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Installed: v${info.installedVersion} (Build ${info.installedBuild}) → Build ${info.latestBuild}',
+                      'You are currently on v${info.installedVersion}',
                       style: const TextStyle(fontSize: 11.5, color: Color(0xFF1D4ED8), fontWeight: FontWeight.w600),
                     ),
                     if (info.releaseNotes.isNotEmpty) ...[
@@ -254,7 +254,7 @@ class _UpdateAvailableBannerState extends State<UpdateAvailableBanner> with Widg
             ),
             const SizedBox(height: 6),
             Text(
-              _progress > 0 ? 'Downloading PerformaCOS.apk... $pct%' : 'Connecting to server...',
+              _progress > 0 ? 'Downloading update... $pct%' : 'Starting download...',
               style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF1E40AF)),
             ),
           ] else if (_staging) ...[
@@ -269,7 +269,7 @@ class _UpdateAvailableBannerState extends State<UpdateAvailableBanner> with Widg
             ),
             const SizedBox(height: 6),
             Text(
-              _statusMessage ?? 'Staging update package...',
+              _statusMessage ?? 'Preparing update...',
               style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF1E40AF)),
             ),
           ] else ...[
@@ -294,10 +294,10 @@ class _UpdateAvailableBannerState extends State<UpdateAvailableBanner> with Widg
               ),
               label: Text(
                 _needsInstallPermission
-                    ? 'Grant Permission & Install Update'
+                    ? 'Allow & Update App'
                     : _cachedApkPath != null
-                        ? 'Install Downloaded Update'
-                        : 'Download & Update Now',
+                        ? 'Install Update'
+                        : 'Update App',
               ),
             ),
           ],

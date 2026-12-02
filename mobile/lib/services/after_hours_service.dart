@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart' show Importance, Priority;
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'local_notifications_service.dart';
 
 const kAfterHoursPromptDateKey = 'after_hours_prompt_date_v1';
 const kAfterHoursPromptTypeKey = 'after_hours_prompt_type_v1'; // 'overtime' | 'weekend_holiday'
@@ -42,38 +44,13 @@ class AfterHoursService {
   static const String _channelId = 'performacos_after_hours';
   static const String _channelName = 'After-Hours & Weekend Campus Verification';
 
-  final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
-  final StreamController<String> _tapController = StreamController<String>.broadcast();
-  bool _initialized = false;
-
   bool get _isAndroid => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
-  Stream<String> get onNotificationTap => _tapController.stream;
+  Stream<String> get onNotificationTap => LocalNotificationsService.instance.onNotificationTap
+      .where((p) => p == 'overtime' || p == 'weekend_holiday');
 
-  Future<void> init({bool backgroundIsolate = false}) async {
-    if (!_isAndroid || _initialized) return;
-    const androidInit = AndroidInitializationSettings('@drawable/ic_bg_service_small');
-    const initSettings = InitializationSettings(android: androidInit);
-    await _plugin.initialize(
-      initSettings,
-      onDidReceiveNotificationResponse: (resp) {
-        final payload = (resp.payload ?? '').trim();
-        if (payload.isNotEmpty) {
-          _tapController.add(payload);
-        }
-      },
-    );
-    if (!backgroundIsolate) {
-      final details = await _plugin.getNotificationAppLaunchDetails();
-      final payload = (details?.notificationResponse?.payload ?? '').trim();
-      if ((details?.didNotificationLaunchApp ?? false) && payload.isNotEmpty) {
-        Future<void>.delayed(const Duration(milliseconds: 350), () {
-          _tapController.add(payload);
-        });
-      }
-    }
-    _initialized = true;
-  }
+  Future<void> init({bool backgroundIsolate = false}) =>
+      LocalNotificationsService.instance.init(backgroundIsolate: backgroundIsolate);
 
   Future<void> triggerLocalPrompt({
     required String dateIso,
@@ -112,20 +89,16 @@ class AfterHoursService {
         ? 'Tap to confirm if you are intentionally on campus for duty or just passing by.'
         : 'Tap to let PerformaCOS know if you are working Overtime or just finishing your shift.';
 
-    const androidDetails = AndroidNotificationDetails(
-      _channelId,
-      _channelName,
+    await LocalNotificationsService.instance.showAlert(
+      id: _notificationId,
+      channelId: _channelId,
+      channelName: _channelName,
       channelDescription: 'Prompts for post-shift Overtime or Weekend/Holiday campus verification.',
+      title: title,
+      body: body,
+      payload: type,
       importance: Importance.high,
       priority: Priority.high,
-      icon: '@drawable/ic_bg_service_small',
-    );
-    await _plugin.show(
-      _notificationId,
-      title,
-      body,
-      const NotificationDetails(android: androidDetails),
-      payload: type,
     );
   }
 
@@ -154,9 +127,7 @@ class AfterHoursService {
     await prefs.remove(kAfterHoursPromptDateKey);
     await prefs.remove(kAfterHoursPromptTypeKey);
     if (_isAndroid) {
-      try {
-        await _plugin.cancel(_notificationId);
-      } catch (_) {}
+      await LocalNotificationsService.instance.cancel(_notificationId);
     }
   }
 }

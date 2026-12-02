@@ -198,8 +198,8 @@ class PresenceMonitoringTests(unittest.TestCase):
 
     def test_mobile_version_endpoint_fields(self):
         res = get_mobile_app_version()
-        self.assertEqual(res["latest_version"], "1.2.2")
-        self.assertEqual(res["latest_build"], 13)
+        self.assertEqual(res["latest_version"], "1.3.0")
+        self.assertEqual(res["latest_build"], 14)
         self.assertTrue(res["apk_url"].endswith("/downloads/PerformaCOS.apk"))
         self.assertNotIn("localhost", res["apk_url"])
 

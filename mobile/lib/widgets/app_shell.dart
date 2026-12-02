@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
 import '../services/after_hours_service.dart';
 import '../services/api.dart';
+import '../services/local_notifications_service.dart';
 import '../services/presence_service.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
@@ -29,8 +31,8 @@ class _AppShellState extends State<AppShell> {
   @override
   void initState() {
     super.initState();
-    _tapSub = AfterHoursService.instance.onNotificationTap.listen((_) {
-      unawaited(_maybeShowAfterHoursModal());
+    _tapSub = LocalNotificationsService.instance.onNotificationTap.listen((payload) {
+      _handleNotificationPayload(payload);
     });
     _lifecycle = AppLifecycleListener(
       onResume: () {
@@ -38,6 +40,10 @@ class _AppShellState extends State<AppShell> {
       },
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      final launchPayload = LocalNotificationsService.instance.consumePendingLaunchPayload();
+      if (launchPayload != null && launchPayload.isNotEmpty) {
+        _handleNotificationPayload(launchPayload);
+      }
       unawaited(_maybeShowAfterHoursModal());
     });
   }
@@ -47,6 +53,30 @@ class _AppShellState extends State<AppShell> {
     _tapSub?.cancel();
     _lifecycle?.dispose();
     super.dispose();
+  }
+
+  void _handleNotificationPayload(String payload) {
+    if (!mounted) return;
+    if (payload == 'overtime' || payload == 'weekend_holiday') {
+      unawaited(_maybeShowAfterHoursModal());
+      return;
+    }
+    try {
+      final decoded = jsonDecode(payload);
+      if (decoded is Map) {
+        final state = AppScope.read(context);
+        final rawId = decoded['id'];
+        if (rawId is num) {
+          unawaited(state.markAsRead(rawId.toInt()));
+        }
+        final view = decoded['view']?.toString();
+        if (view != null && view.isNotEmpty) {
+          state.navigate(view);
+        }
+      }
+    } catch (_) {
+      // Ignore malformed payloads
+    }
   }
 
   Future<void> _maybeShowAfterHoursModal() async {

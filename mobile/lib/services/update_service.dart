@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'presence_service.dart';
@@ -69,10 +70,18 @@ class UpdateService {
 
   Future<Map<String, dynamic>> getInstalledVersion() async {
     if (!_isAndroid) {
-      return {'versionName': '1.2.2', 'buildNumber': 13, 'canInstall': true};
+      return {'versionName': '1.3.0', 'buildNumber': 14, 'canInstall': true};
     }
     final info = await _channel.invokeMapMethod<String, dynamic>('getAppVersionInfo');
-    return info ?? {'versionName': '1.0.0', 'buildNumber': 1, 'canInstall': true};
+    final resolved = info ?? {'versionName': '1.0.0', 'buildNumber': 1, 'canInstall': true};
+    final build = (resolved['buildNumber'] as num?)?.toInt() ?? 0;
+    if (build > 0) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setInt(kInstalledBuildPrefKey, build);
+      } catch (_) {}
+    }
+    return resolved;
   }
 
   Future<bool> _isValidApkFile(File file) async {

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 
 import '../services/api.dart';
+import '../services/local_notifications_service.dart';
 import '../services/presence_service.dart';
 import '../utils/format.dart';
 
@@ -256,6 +257,10 @@ class AppState extends ChangeNotifier {
     try {
       final list = await Api.instance.notifications();
       notifications = list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+      final uid = user?.id;
+      if (uid != null) {
+        unawaited(LocalNotificationsService.instance.syncBackendNotifications(notifications, userId: uid));
+      }
       notifyListeners();
     } catch (_) {
       // Notification sync notice: retry on next cycle.

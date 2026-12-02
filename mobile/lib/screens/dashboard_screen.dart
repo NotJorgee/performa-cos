@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../services/api.dart';
+import '../services/local_notifications_service.dart';
 import '../services/presence_service.dart';
 import '../services/update_service.dart';
 import '../state/app_state.dart';
@@ -57,6 +58,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final local = await UpdateService.instance.getInstalledVersion();
     final update = await UpdateService.instance.checkForUpdate();
     if (!mounted) return;
+    if (update != null) {
+      unawaited(LocalNotificationsService.instance.notifyUpdateAvailableOnce(
+        latestBuild: update.latestBuild,
+        latestVersion: update.latestVersion,
+      ));
+    }
     setState(() {
       _versionLabel = 'v${local['versionName']} (Build ${local['buildNumber']})';
       _updateInfo = update;
