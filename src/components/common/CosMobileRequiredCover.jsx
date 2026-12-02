@@ -8,7 +8,7 @@ import { getDepartmentName } from '../../utils/departments';
  * Shown in place of the COS Employee web dashboard/views so COS staff use the Android mobile app
  * for automatic campus presence monitoring, DAR filing, and time/shift requests.
  */
-export default function CosMobileRequiredCover({ currentUser, onLogout }) {
+export default function CosMobileRequiredCover({ currentUser, onLogout, onContinueWeb = null }) {
   const origin = typeof window !== 'undefined' ? window.location.origin : 'https://performacos.onrender.com';
   const apkUrl = `${origin}/downloads/PerformaCOS.apk`;
 
@@ -179,16 +179,16 @@ export default function CosMobileRequiredCover({ currentUser, onLogout }) {
             {/* Right: Instructions + Download Button */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
               <p style={{ margin: 0, fontSize: '14px', lineHeight: 1.55, color: '#334155' }}>
-                To protect your location privacy and ensure reliable campus geofence detection,{' '}
-                <strong>COS Employee</strong> accounts now access attendance, DAR reporting, and Make-Up / OB
-                requests exclusively through the <strong>Performa-COS Android App</strong>.
+                To protect your location privacy and ensure automatic campus geofence detection,{' '}
+                <strong>COS Employee</strong> accounts are recommended to use the{' '}
+                <strong>Performa-COS Android App</strong> for attendance, DAR reporting, and Leave / OB requests.
               </p>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '9px', fontSize: '13px', color: '#334155' }}>
                 <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
                   <CheckCircle2 size={16} color="#16a34a" style={{ marginTop: '2px', flexShrink: 0 }} />
                   <span>
-                    <strong>Automatic Work-Hours Check (6:00 AM – 6:00 PM):</strong> Detects campus entry/exit without manual punch cards.
+                    <strong>Shift-Matched Monitoring (6:45 / 7:45 AM – 5:30 PM):</strong> Detects campus arrival and departure automatically on Android.
                   </span>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
@@ -205,7 +205,7 @@ export default function CosMobileRequiredCover({ currentUser, onLogout }) {
                 </div>
               </div>
 
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', marginTop: '4px' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '10px', marginTop: '4px' }}>
                 <a
                   href="/downloads/PerformaCOS.apk"
                   download="PerformaCOS.apk"
@@ -224,9 +224,29 @@ export default function CosMobileRequiredCover({ currentUser, onLogout }) {
                   <Download size={17} />
                   Download PerformaCOS.apk
                 </a>
+
+                {typeof onContinueWeb === 'function' && (
+                  <button
+                    type="button"
+                    onClick={onContinueWeb}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      padding: '2px 0',
+                      color: '#8a1538',
+                      fontSize: '13px',
+                      fontWeight: 600,
+                      textDecoration: 'underline',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                    }}
+                  >
+                    Not an Android user (iOS / Desktop)? Continue with the website &rarr;
+                  </button>
+                )}
               </div>
               <div style={{ fontSize: '11.5px', color: '#64748b' }}>
-                On a PC? Download the APK here and transfer it to your Android device, or scan the QR code on your phone camera.
+                On Android? Download the APK above or scan the QR code. iPhone and desktop users can continue directly in the browser (keep the tab open for foreground checks).
               </div>
             </div>
           </div>

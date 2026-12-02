@@ -68,6 +68,28 @@ const getInviteTokenFromUrl = () => {
   return '';
 };
 
+const COS_WEB_BYPASS_KEY = 'performa_cos_web_bypass';
+
+// Apple mobile browsers (iOS / iPadOS including desktop-mode Safari) remember web access persistently;
+// Android & desktop browsers remember it only for the active browser session.
+const isAppleMobileDevice = () => {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && (navigator.maxTouchPoints || 0) > 1);
+};
+
+const readCosWebBypass = () => {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (isAppleMobileDevice()) {
+      return localStorage.getItem(COS_WEB_BYPASS_KEY) === '1';
+    }
+    return sessionStorage.getItem(COS_WEB_BYPASS_KEY) === '1';
+  } catch {
+    return false;
+  }
+};
+
 export default function App() {
   const initialInviteToken = getInviteTokenFromUrl();
   const hasInviteLink = Boolean(initialInviteToken);
@@ -79,6 +101,8 @@ export default function App() {
   const hasToken = Boolean(localStorage.getItem('performa_token'));
 
   const [isAuthenticated, setIsAuthenticated] = useState(Boolean(hasToken && storedUser));
+  const [allowCosWeb, setAllowCosWeb] = useState(() => readCosWebBypass());
+  const lastForegroundPingAtRef = useRef(0);
   const [currentUser, setCurrentUser] = useState(() => {
     if (storedUser) {
       return {
@@ -406,6 +430,10 @@ export default function App() {
       // Fallback
     }
     clearAllPerformaCache();
+    try {
+      sessionStorage.removeItem(COS_WEB_BYPASS_KEY);
+    } catch {}
+    setAllowCosWeb(readCosWebBypass());
     setIsAuthenticated(false);
     setAuthView('login');
     // Security Boundary: replace URL with login so Back button cannot reopen session
@@ -519,13 +547,80 @@ export default function App() {
     }
   }
 
+  const handleContinueCosWeb = () => {
+    try {
+      if (isAppleMobileDevice()) {
+        localStorage.setItem(COS_WEB_BYPASS_KEY, '1');
+      } else {
+        sessionStorage.setItem(COS_WEB_BYPASS_KEY, '1');
+      }
+    } catch {}
+    setAllowCosWeb(true);
+    setCurrentView('dashboard');
+    if (typeof window !== 'undefined') {
+      window.history.replaceState(null, '', '#/dashboard');
+    }
+  };
+
+  // Visible-tab 15-minute foreground presence keep-alive for COS web users (iOS / desktop)
+  useEffect(() => {
+    if (!isAuthenticated || currentUser.role !== 'COS Employee' || !allowCosWeb) return;
+    if (typeof navigator === 'undefined' || !navigator.geolocation) return;
+
+    const PING_INTERVAL_MS = 15 * 60 * 1000;
+    let cancelled = false;
+
+    const runForegroundPing = async () => {
+      if (cancelled || document.visibilityState !== 'visible') return;
+      const nowMs = Date.now();
+      if (nowMs - lastForegroundPingAtRef.current < PING_INTERVAL_MS - 30000) return;
+
+      try {
+        const today = await api.attendance.getTodayStatus();
+        if (cancelled || today?.is_contract_active === false || !today?.monitoring_window?.is_active) {
+          return;
+        }
+        navigator.geolocation.getCurrentPosition(
+          async (pos) => {
+            if (cancelled) return;
+            try {
+              lastForegroundPingAtRef.current = Date.now();
+              await api.attendance.presencePing({
+                latitude: pos.coords.latitude,
+                longitude: pos.coords.longitude,
+                accuracy: pos.coords.accuracy,
+                source: 'auto',
+              });
+              window.dispatchEvent(new Event('performa:presence-updated'));
+            } catch {}
+          },
+          () => {},
+          { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
+        );
+      } catch {}
+    };
+
+    const timer = setInterval(runForegroundPing, PING_INTERVAL_MS);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') runForegroundPing();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [isAuthenticated, currentUser.role, allowCosWeb]);
+
   // 2. Authenticated System Shell (SRS Section 8.1)
-  // Cover COS Employee web views with mobile-only Android APK download + QR prompt
-  if (currentUser.role === 'COS Employee') {
+  // Show Android APK cover for COS Employees unless they opted to continue on the website (iOS / Desktop)
+  if (currentUser.role === 'COS Employee' && !allowCosWeb) {
     return (
       <CosMobileRequiredCover
         currentUser={currentUser}
         onLogout={handleLogout}
+        onContinueWeb={handleContinueCosWeb}
       />
     );
   }
@@ -665,7 +760,7 @@ export default function App() {
               currentUser={currentUser}
               onBack={() => navigateTo('employee_attendance')}
               onNavigate={navigateTo}
-              backLabel="Back to Attendance Clock-In"
+              backLabel="Back to Campus Presence"
             />
           )}
         </>

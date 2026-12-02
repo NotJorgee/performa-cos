@@ -178,7 +178,7 @@ export default function AttendanceLogs({ currentUser, employeeId = null, employe
             onClick={onBack || (() => onNavigate && onNavigate('employee_attendance'))}
             style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
           >
-            <ArrowLeft size={14} /> {backLabel || 'Back to Attendance Clock-In'}
+            <ArrowLeft size={14} /> {backLabel || 'Back to Campus Presence'}
           </button>
         </div>
       </div>

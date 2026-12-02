@@ -69,9 +69,12 @@ export default function EmployeeDashboard({
     };
 
     loadData();
+    const handlePresenceUpdated = () => loadData();
+    window.addEventListener('performa:presence-updated', handlePresenceUpdated);
     return () => {
       isMounted = false;
       clearTimeout(safetyTimeout);
+      window.removeEventListener('performa:presence-updated', handlePresenceUpdated);
     };
   }, [propMetrics, cacheKeyMetrics, cacheKeyToday]);
 
@@ -204,37 +207,44 @@ export default function EmployeeDashboard({
           </div>
         </div>
 
-        {/* Panel 2: Attendance (Today's Clock In / Out & Time Requests) */}
+        {/* Panel 2: Campus Presence & Leave/OB Requests */}
         <div
           className="card stat-card stat-card-clickable"
           onClick={() => onNavigate('employee_attendance')}
-          title="Click to clock in/out and manage Make-Up Duty or requests"
+          title="Verify campus presence, log Overtime/Weekend duty, or manage Leave & OB requests"
         >
           <div className="stat-top">
-            <span className="stat-label">Attendance</span>
+            <span className="stat-label">Campus Presence</span>
             <span className="stat-icon"><CheckCircle2 size={18} color="var(--brand-700)" /></span>
           </div>
           <div
             className="stat-value"
             style={{
               fontSize: '20px',
-              color: todayAttendance?.has_timed_in ? 'var(--green-700)' : 'var(--amber-600)',
+              color:
+                todayAttendance?.presence_state === 'on_campus'
+                  ? (todayAttendance?.signal_stale ? 'var(--amber-600)' : 'var(--green-700)')
+                  : todayAttendance?.has_timed_in
+                  ? 'var(--ink-700)'
+                  : 'var(--amber-600)',
             }}
           >
             {todayAttendance ? (
-              todayAttendance.has_timed_out
-                ? `Timed Out (${todayAttendance.time_out})`
-                : todayAttendance.has_timed_in
-                ? `Timed In (${todayAttendance.time_in})`
-                : todayAttendance.on_approved_leave
+              todayAttendance.on_approved_leave
                 ? (todayAttendance.status || todayAttendance.leave_type)
-                : 'Pending Clock-In'
+                : todayAttendance.presence_state === 'on_campus'
+                ? (todayAttendance.signal_stale ? 'Lost Signal' : `On Campus (${todayAttendance.time_in})`)
+                : todayAttendance.has_timed_out
+                ? `Left (${todayAttendance.time_out})`
+                : todayAttendance.has_timed_in
+                ? `Off Campus (${todayAttendance.time_in})`
+                : 'Awaiting Arrival'
             ) : (
               <span className="skeleton-shimmer" style={{ width: '130px', height: '20px' }} />
             )}
           </div>
           <div className="stat-sub" style={{ color: 'var(--brand-700)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-            <span>Clock In / Out &amp; Shift Requests</span>
+            <span>Presence Check &amp; Leave / OB</span>
             <ArrowRight size={14} />
           </div>
         </div>

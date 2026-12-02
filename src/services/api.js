@@ -474,6 +474,8 @@ export const api = {
 
   attendance: {
     getTodayStatus: () => request('/attendance/today'),
+    presencePing: (data) => request('/attendance/presence-ping', { method: 'POST', body: JSON.stringify(data) }),
+    afterHoursLog: (data) => request('/attendance/after-hours-log', { method: 'POST', body: JSON.stringify(data) }),
     timeIn: (data) => request('/attendance/time-in', { method: 'POST', body: JSON.stringify(data) }),
     timeOut: (data) => request('/attendance/time-out', { method: 'POST', body: JSON.stringify(data) }),
     getDepartmentRoster: (date = null, params = {}) => {
