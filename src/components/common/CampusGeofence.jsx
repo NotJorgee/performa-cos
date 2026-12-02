@@ -596,36 +596,58 @@ export default function CampusGeofence({
 
       const marker = L.marker([cLat, cLng], {
         icon: teardropPinIcon,
-        draggable: isCurrent && boundaryType !== 'polygon',
+        draggable: isCurrent,
         autoPan: true,
       }).addTo(map);
 
       if (isCurrent) {
         activeCampusMarkerRef.current = marker;
 
-        if (boundaryType !== 'polygon') {
-          marker.on('drag', (e) => {
-            const newPos = e.target.getLatLng();
-            if (perimeterCircleRef.current) {
-              perimeterCircleRef.current.setLatLng(newPos);
+        const translatePoly = (coords, targetLat, targetLng) => {
+          const [oldLat, oldLng] = calculatePolygonCentroid(coords);
+          const dLat = targetLat - oldLat;
+          const dLng = targetLng - oldLng;
+          return coords.map(([pLat, pLng]) => [
+            parseFloat((pLat + dLat).toFixed(6)),
+            parseFloat((pLng + dLng).toFixed(6)),
+          ]);
+        };
+
+        marker.on('drag', (e) => {
+          const newPos = e.target.getLatLng();
+          if (boundaryType === 'polygon') {
+            if (polygonRef.current && polygonCoords && polygonCoords.length >= 3) {
+              const moved = translatePoly(polygonCoords, newPos.lat, newPos.lng);
+              polygonRef.current.setLatLngs(moved);
+              polygonHandlesRef.current.forEach((h, i) => {
+                if (h && moved[i]) h.setLatLng(moved[i]);
+              });
             }
-          });
+          } else if (perimeterCircleRef.current) {
+            perimeterCircleRef.current.setLatLng(newPos);
+          }
+        });
 
-          marker.on('dragend', (e) => {
-            const newPos = e.target.getLatLng();
-            const latVal = parseFloat(newPos.lat.toFixed(6));
-            const lngVal = parseFloat(newPos.lng.toFixed(6));
-            setLatitude(latVal);
-            setLongitude(lngVal);
+        marker.on('dragend', (e) => {
+          const newPos = e.target.getLatLng();
+          const latVal = parseFloat(newPos.lat.toFixed(6));
+          const lngVal = parseFloat(newPos.lng.toFixed(6));
+          setLatitude(latVal);
+          setLongitude(lngVal);
 
-            // Auto-derive Location / Barangay based on new center
-            const localBgy = lookupOrmocBarangay(latVal, lngVal);
-            setLocationNote(localBgy);
-            resolveBarangayFromCoordinates(latVal, lngVal).then((refined) => {
-              if (refined) setLocationNote(refined);
-            });
+          if (boundaryType === 'polygon' && polygonCoords && polygonCoords.length >= 3) {
+            const moved = translatePoly(polygonCoords, latVal, lngVal);
+            basePolygonRef.current = translatePoly(basePolygonRef.current, latVal, lngVal);
+            setPolygonCoords(moved);
+          }
+
+          // Auto-derive Location / Barangay based on new center
+          const localBgy = lookupOrmocBarangay(latVal, lngVal);
+          setLocationNote(localBgy);
+          resolveBarangayFromCoordinates(latVal, lngVal).then((refined) => {
+            if (refined) setLocationNote(refined);
           });
-        }
+        });
       } else {
         marker.on('click', () => {
           setSelectedCampusId(camp.id);
@@ -1630,9 +1652,20 @@ export default function CampusGeofence({
                   type="button"
                   onClick={() => {
                     setBoundaryType('polygon');
+                    const targetLat = parseFloat(latitude) || 11.0065;
+                    const targetLng = parseFloat(longitude) || 124.6075;
                     const [cLat, cLng] = calculatePolygonCentroid(polygonCoords);
-                    setLatitude(cLat);
-                    setLongitude(cLng);
+                    const dLat = targetLat - cLat;
+                    const dLng = targetLng - cLng;
+                    if (Math.abs(dLat) > 0.0001 || Math.abs(dLng) > 0.0001) {
+                      const shift = (coords) =>
+                        coords.map(([pLat, pLng]) => [
+                          parseFloat((pLat + dLat).toFixed(6)),
+                          parseFloat((pLng + dLng).toFixed(6)),
+                        ]);
+                      basePolygonRef.current = shift(basePolygonRef.current);
+                      setPolygonCoords(shift(polygonCoords));
+                    }
                   }}
                   style={{
                     border: 'none',
