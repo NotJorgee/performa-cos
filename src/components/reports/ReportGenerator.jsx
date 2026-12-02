@@ -11,6 +11,7 @@ import {
   EVSU_DEPARTMENT_DOMAINS,
   EVSU_DEPARTMENT_GROUPS,
   getDepartmentDomain,
+  getDepartmentName,
   groupDepartmentsByDomain,
 } from '../../utils/departments';
 import { getCachedData, setCachedData } from '../../utils/swrCache';
@@ -149,7 +150,7 @@ export default function ReportGenerator({
   onNavigate = () => {},
   onBack = null,
 }) {
-  const deptScope = restrictDepartment || departmentName;
+  const deptScope = getDepartmentName(restrictDepartment || departmentName, '');
   const isMultiOverseeing = Array.isArray(overseeingDepartments) && overseeingDepartments.length > 1;
   const isDeptRestricted = Boolean(deptScope) && !isMultiOverseeing;
   const cacheKeyEmps = `report_generator_emps_${deptScope || (isMultiOverseeing ? 'multi' : 'all')}`;

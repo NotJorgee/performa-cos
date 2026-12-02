@@ -1,6 +1,7 @@
 import React from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { Smartphone, Download, LogOut, ShieldCheck, MapPin, CheckCircle2 } from 'lucide-react';
+import { getDepartmentName } from '../../utils/departments';
 
 /**
  * CosMobileRequiredCover
@@ -115,7 +116,7 @@ export default function CosMobileRequiredCover({ currentUser, onLogout }) {
                 Signed in as {currentUser?.fullName || currentUser?.email || 'COS Employee'}
               </div>
               <div style={{ fontSize: '12.5px', color: 'var(--ink-500, #64748b)' }}>
-                {currentUser?.department || 'EVSU COS Personnel'} &bull; Account Ready for Mobile Sign-In
+                {getDepartmentName(currentUser?.department, 'EVSU COS Personnel')} &bull; Account Ready for Mobile Sign-In
               </div>
             </div>
             <span

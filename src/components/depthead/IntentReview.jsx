@@ -27,14 +27,7 @@ import {
   ComparativeTrajectoryBadge,
 } from '../../utils/comparativeAnalytics';
 import { getCachedData, setCachedData } from '../../utils/swrCache';
-
-// Helper to safely extract department name as string (guards against raw backend DepartmentOut objects)
-const getSafeDeptName = (dept, fallback = 'Computer Studies Department') => {
-  if (!dept) return fallback;
-  if (typeof dept === 'string') return dept;
-  if (typeof dept === 'object') return dept.name || dept.shortName || dept.department_name || fallback;
-  return String(dept);
-};
+import { getDepartmentName } from '../../utils/departments';
 
 export default function IntentReview({
   currentUser = null,
@@ -45,7 +38,7 @@ export default function IntentReview({
   onEndorseEmployee = () => {},
   initialCandidates = [],
 }) {
-  const displayDepartmentName = getSafeDeptName(departmentName, 'Computer Studies Department');
+  const displayDepartmentName = getDepartmentName(departmentName, 'Computer Studies Department');
   const cacheKey = `dh_intent_review_${currentUser?.id || 'me'}_${displayDepartmentName}`;
 
   const [candidates, setCandidates] = useState(() => {
@@ -121,7 +114,7 @@ export default function IntentReview({
             // Only pending reviews (or HR-overruled evaluations awaiting scoring) belong in this queue
             if (endorsementStatus !== 'Pending Review' && !isHrOverruled) return null;
 
-            const candidateDept = getSafeDeptName(u.department || u.department_name || displayDepartmentName);
+            const candidateDept = getDepartmentName(u.department || u.department_name, displayDepartmentName);
             const fullName = u.fullName || u.full_name || 'COS Personnel';
             const role = u.jobTitle || u.job_title || 'COS Employee';
             const empIdNum = u.idNumber || u.employee_id_number || `EMP-${r.employee_id}`;
@@ -408,8 +401,8 @@ export default function IntentReview({
 
   // Filter candidates: Action panel retains pending renewals awaiting immediate supervisor evaluation
   const uniqueDepts = Array.from(new Set([
-    ...((overseeingDepartments || []).map((d) => (typeof d === 'object' && d !== null ? d.name : d)).filter(Boolean)),
-    ...(candidates.map((c) => c.department).filter(Boolean)),
+    ...((overseeingDepartments || []).map((d) => getDepartmentName(d, '')).filter(Boolean)),
+    ...(candidates.map((c) => getDepartmentName(c.department, '')).filter(Boolean)),
   ]));
   const pendingCandidates = candidates.filter(
     (c) => c.endorsementStatus === 'Pending Review' && (filterDept === 'ALL' || c.department === filterDept)

@@ -310,4 +310,16 @@ export function getDepartmentSupervisor(department) {
   return 'Jane A. Doe';
 }
 
+/**
+ * Safely resolves a department label from either a string or a backend DepartmentOut object.
+ */
+export function getDepartmentName(department, fallback = '') {
+  if (!department) return fallback;
+  if (typeof department === 'string') return department;
+  if (typeof department === 'object') {
+    return department.name || department.shortName || department.department_name || fallback;
+  }
+  return String(department);
+}
+
 export default EVSU_DEPARTMENTS;

@@ -38,6 +38,7 @@ import {
 } from './components';
 import { getInitialNotifications } from './utils/notificationsData';
 import { api } from './services/api';
+import { getDepartmentName } from './utils/departments';
 import { clearAllPerformaCache } from './utils/swrCache';
 
 // Helper to parse active route from URL hash
@@ -85,9 +86,15 @@ export default function App() {
         id: storedUser.id,
         fullName: storedUser.fullName || 'User',
         role: storedUser.role || storedUser.roleLabel || 'COS Employee',
-        department: storedUser.department || 'Unassigned',
-        departmentId: storedUser.departmentId || storedUser.department_id,
-        department_id: storedUser.department_id || storedUser.departmentId,
+        department: getDepartmentName(storedUser.department, 'Unassigned'),
+        departmentId:
+          storedUser.departmentId ||
+          storedUser.department_id ||
+          (typeof storedUser.department === 'object' ? storedUser.department?.id : null),
+        department_id:
+          storedUser.department_id ||
+          storedUser.departmentId ||
+          (typeof storedUser.department === 'object' ? storedUser.department?.id : null),
         secondaryDepartments: storedUser.secondaryDepartments || storedUser.secondary_departments || [],
         overseeingDepartments: storedUser.overseeingDepartments || storedUser.overseeing_departments || [],
         secondary_departments: storedUser.secondary_departments || storedUser.secondaryDepartments || [],
@@ -193,8 +200,15 @@ export default function App() {
           setCurrentUser((prev) => ({
             ...prev,
             ...freshUser,
-            departmentId: freshUser.departmentId || freshUser.department_id,
-            department_id: freshUser.department_id || freshUser.departmentId,
+            department: getDepartmentName(freshUser.department, prev?.department || 'Unassigned'),
+            departmentId:
+              freshUser.departmentId ||
+              freshUser.department_id ||
+              (typeof freshUser.department === 'object' ? freshUser.department?.id : prev?.departmentId),
+            department_id:
+              freshUser.department_id ||
+              freshUser.departmentId ||
+              (typeof freshUser.department === 'object' ? freshUser.department?.id : prev?.department_id),
             secondaryDepartments: freshUser.secondaryDepartments || freshUser.secondary_departments || [],
             overseeingDepartments: freshUser.overseeingDepartments || freshUser.overseeing_departments || [],
             secondary_departments: freshUser.secondary_departments || freshUser.secondaryDepartments || [],
@@ -345,9 +359,15 @@ export default function App() {
         id: userAccount.id,
         fullName: userAccount.fullName,
         role: roleStr,
-        department: userAccount.department,
-        departmentId: userAccount.departmentId || userAccount.department_id,
-        department_id: userAccount.department_id || userAccount.departmentId,
+        department: getDepartmentName(userAccount.department, 'Unassigned'),
+        departmentId:
+          userAccount.departmentId ||
+          userAccount.department_id ||
+          (typeof userAccount.department === 'object' ? userAccount.department?.id : null),
+        department_id:
+          userAccount.department_id ||
+          userAccount.departmentId ||
+          (typeof userAccount.department === 'object' ? userAccount.department?.id : null),
         secondaryDepartments: userAccount.secondaryDepartments || userAccount.secondary_departments || [],
         overseeingDepartments: userAccount.overseeingDepartments || userAccount.overseeing_departments || [],
         secondary_departments: userAccount.secondary_departments || userAccount.secondaryDepartments || [],
@@ -537,15 +557,20 @@ export default function App() {
             setCurrentUser((prev) => ({
               ...prev,
               ...updated,
+              department: getDepartmentName(updated.department, prev.department),
               contactNumber: updated.contact_number || updated.contactNumber || prev.contactNumber,
               jobTitle: updated.job_title || updated.jobTitle || prev.jobTitle,
               emergencyContact: updated.emergency_contact || updated.emergencyContact || prev.emergencyContact,
               officeLocation: updated.office_location || updated.officeLocation || prev.officeLocation,
             }));
-            if (api?.auth?.me) {
-              api.auth.me().then((fresh) => {
+            if (api?.auth?.getMe) {
+              api.auth.getMe().then((fresh) => {
                 if (fresh) {
-                  setCurrentUser((prev) => ({ ...prev, ...fresh }));
+                  setCurrentUser((prev) => ({
+                    ...prev,
+                    ...fresh,
+                    department: getDepartmentName(fresh.department, prev.department),
+                  }));
                 }
               }).catch(() => {});
             }
@@ -560,15 +585,20 @@ export default function App() {
             setCurrentUser((prev) => ({
               ...prev,
               ...updated,
+              department: getDepartmentName(updated.department, prev.department),
               contactNumber: updated.contact_number || updated.contactNumber || prev.contactNumber,
               jobTitle: updated.job_title || updated.jobTitle || prev.jobTitle,
               emergencyContact: updated.emergency_contact || updated.emergencyContact || prev.emergencyContact,
               officeLocation: updated.office_location || updated.officeLocation || prev.officeLocation,
             }));
-            if (api?.auth?.me) {
-              api.auth.me().then((fresh) => {
+            if (api?.auth?.getMe) {
+              api.auth.getMe().then((fresh) => {
                 if (fresh) {
-                  setCurrentUser((prev) => ({ ...prev, ...fresh }));
+                  setCurrentUser((prev) => ({
+                    ...prev,
+                    ...fresh,
+                    department: getDepartmentName(fresh.department, prev.department),
+                  }));
                 }
               }).catch(() => {});
             }
@@ -782,6 +812,7 @@ export default function App() {
             setCurrentUser((prev) => ({
               ...prev,
               ...updated,
+              department: getDepartmentName(updated.department, prev.department),
               avatarUrl: updated.avatarUrl !== undefined ? updated.avatarUrl : prev.avatarUrl,
             }));
           }}
