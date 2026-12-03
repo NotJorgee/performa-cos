@@ -27,8 +27,21 @@ from ..department_helpers import (
     get_secondary_department_ids,
     get_user_department_details,
 )
+from ..uat_seed_service import (
+    is_eligible_for_november_auto_seed,
+    seed_november_uat_for_user,
+)
 
 router = APIRouter(prefix="/api/users", tags=["Users"])
+
+
+def _maybe_auto_seed_november_uat(db: Session, user: models.UserAccount) -> None:
+    """Auto-seed November 2026 UAT data when HR assigns a contract covering Nov 2026 to an empty COS account."""
+    if not is_eligible_for_november_auto_seed(user):
+        return
+    res = seed_november_uat_for_user(db=db, user=user, backdate_created=True, commit=True)
+    if res.get("seeded"):
+        db.refresh(user)
 
 
 @router.get("", response_model=List[schemas.UserAccountOut])
@@ -275,6 +288,8 @@ def create_user_manual(
                 current_user.full_name,
             )
 
+    _maybe_auto_seed_november_uat(db, new_user)
+
     return new_user
 
 
@@ -422,6 +437,8 @@ def admin_update_user(
                 str(user.contract_end_date),
                 current_user.full_name,
             )
+
+    _maybe_auto_seed_november_uat(db, user)
 
     log_audit(
         db=db,

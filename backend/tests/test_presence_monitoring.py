@@ -517,6 +517,111 @@ class PresenceMonitoringTests(unittest.TestCase):
             )
             self.assertEqual(late_ping["status"], "outside_monitoring_window")
 
+    def test_november_uat_auto_seed_on_past_contract_assignment(self):
+        uat_emp = models.UserAccount(
+            employee_id_number="U12032026TST",
+            full_name="Upcoming Evaluator",
+            email="upcoming.eval@evsu.edu.ph",
+            password_hash="x",
+            role="COS Employee",
+            department_id=1,
+            job_title="COS Staff",
+            created_at=datetime.datetime(2026, 12, 3, 0, 30, 0),
+            is_active=True,
+            is_archived=False,
+        )
+        dec_hire = models.UserAccount(
+            employee_id_number="D12032026TST",
+            full_name="Future Hire",
+            email="future.hire@evsu.edu.ph",
+            password_hash="x",
+            role="COS Employee",
+            department_id=1,
+            job_title="COS Staff",
+            created_at=datetime.datetime(2026, 12, 3, 0, 30, 0),
+            is_active=True,
+            is_archived=False,
+        )
+        self.db.add_all([uat_emp, dec_hire])
+        self.db.commit()
+        self.db.refresh(uat_emp)
+        self.db.refresh(dec_hire)
+
+        bg = BackgroundTasks()
+        with patch.object(users, "log_audit"):
+            users.admin_update_user(
+                user_id=uat_emp.id,
+                payload=schemas.UserAdminUpdate(
+                    contract_start_date=datetime.date(2026, 6, 30),
+                    contract_end_date=datetime.date(2026, 12, 29),
+                ),
+                background_tasks=bg,
+                db=self.db,
+                current_user=self.hr_user,
+            )
+            users.admin_update_user(
+                user_id=dec_hire.id,
+                payload=schemas.UserAdminUpdate(
+                    contract_start_date=datetime.date(2026, 12, 1),
+                    contract_end_date=datetime.date(2027, 5, 31),
+                ),
+                background_tasks=bg,
+                db=self.db,
+                current_user=self.hr_user,
+            )
+
+        self.db.refresh(uat_emp)
+        self.db.refresh(dec_hire)
+        nov_start = datetime.date(2026, 11, 1)
+        nov_end = datetime.date(2026, 11, 30)
+
+        uat_att_count = (
+            self.db.query(models.AttendanceLog)
+            .filter(
+                models.AttendanceLog.user_id == uat_emp.id,
+                models.AttendanceLog.log_date >= nov_start,
+                models.AttendanceLog.log_date <= nov_end,
+            )
+            .count()
+        )
+        uat_dar_count = (
+            self.db.query(models.DailyAccomplishmentReport)
+            .filter(
+                models.DailyAccomplishmentReport.user_id == uat_emp.id,
+                models.DailyAccomplishmentReport.log_date >= nov_start,
+                models.DailyAccomplishmentReport.log_date <= nov_end,
+            )
+            .count()
+        )
+        self.assertGreater(uat_att_count, 0)
+        self.assertEqual(uat_att_count, uat_dar_count)
+        self.assertEqual(uat_emp.created_at, datetime.datetime(2026, 10, 31, 0, 0, 0))
+
+        # Subsequent profile update must not duplicate November records
+        with patch.object(users, "log_audit"):
+            users.admin_update_user(
+                user_id=uat_emp.id,
+                payload=schemas.UserAdminUpdate(job_title="Senior COS Staff"),
+                background_tasks=bg,
+                db=self.db,
+                current_user=self.hr_user,
+            )
+        uat_att_after = (
+            self.db.query(models.AttendanceLog)
+            .filter(
+                models.AttendanceLog.user_id == uat_emp.id,
+                models.AttendanceLog.log_date >= nov_start,
+                models.AttendanceLog.log_date <= nov_end,
+            )
+            .count()
+        )
+        self.assertEqual(uat_att_after, uat_att_count)
+
+        # Future contract starting in Dec must not be auto-seeded or backdated
+        dec_att_count = self.db.query(models.AttendanceLog).filter_by(user_id=dec_hire.id).count()
+        self.assertEqual(dec_att_count, 0)
+        self.assertEqual(dec_hire.created_at, datetime.datetime(2026, 12, 3, 0, 30, 0))
+
 
 if __name__ == "__main__":
     unittest.main()
