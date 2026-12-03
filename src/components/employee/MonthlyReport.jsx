@@ -12,9 +12,9 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { api } from '../../services/api';
-import evsuSeal from '../../assets/images/evsu-seal.png';
 import Toast from '../common/Toast';
 import { generateDarPdf, formatDarDateOnly, formatDarRemarks } from '../../utils/darPdf';
+import { EvsuDocumentHeader, EvsuDocumentFooter } from '../../utils/evsuLetterhead';
 import { getDepartmentSupervisor, isGenericSupervisorPlaceholder } from '../../utils/departments';
 import { getCachedData, setCachedData } from '../../utils/swrCache';
 
@@ -288,17 +288,8 @@ export default function MonthlyReport({
 
       {/* Printable Letterhead Header (Always rendered for @media print, hidden on screen) */}
       <div className="mar-print-header" style={{ display: 'none' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '14px', marginBottom: '8px' }}>
-          <img src={evsuSeal} alt="EVSU Seal" style={{ width: '60px', height: '60px', objectFit: 'contain' }} />
-          <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: '11pt', fontWeight: 700, textTransform: 'uppercase' }}>Republic of the Philippines</div>
-            <div style={{ fontSize: '13pt', fontWeight: 800, textTransform: 'uppercase', color: '#8b0000' }}>
-              Eastern Visayas State University
-            </div>
-            <div style={{ fontSize: '10pt', fontWeight: 600 }}>Ormoc City Campus — Ormoc City, Leyte</div>
-          </div>
-        </div>
-        <div style={{ textAlign: 'center', marginTop: '10px', borderTop: '2px solid #000', paddingTop: '8px' }}>
+        <EvsuDocumentHeader style={{ marginBottom: '10px' }} />
+        <div style={{ textAlign: 'center', marginTop: '6px', borderTop: '2px solid #000', paddingTop: '8px' }}>
           <div style={{ fontSize: '12pt', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
             Individual Accomplishment Report (DAR)
           </div>
@@ -538,6 +529,11 @@ export default function MonthlyReport({
           </div>
           <div style={{ fontSize: '9pt', color: '#444' }}>Immediate Supervisor</div>
         </div>
+      </div>
+
+      {/* Printable Letterhead Footer (Hidden on screen) */}
+      <div className="mar-print-signatures" style={{ display: 'none', marginTop: '24px' }}>
+        <EvsuDocumentFooter style={{ width: '100%' }} />
       </div>
 
       {/* Photo Evidence Modal Popup */}

@@ -1,6 +1,5 @@
 import React, { useRef, useState } from 'react';
 import { Printer, X, Download, FileText } from 'lucide-react';
-import evsuLogo from '../../assets/images/evsu-seal.png';
 import Toast from './Toast';
 import {
   EVSU_PERFORMANCE_CRITERIA,
@@ -8,6 +7,7 @@ import {
   getPerformanceInterpretation,
 } from './DynamicRubric';
 import { exportElementToPdf } from '../../utils/evaluationPdf';
+import { EvsuDocumentHeader, EvsuDocumentFooter } from '../../utils/evsuLetterhead';
 
 /**
  * Single authentic 1:1 EVSU Ormoc Campus rating sheet component
@@ -42,44 +42,31 @@ function SingleRatingSheet({
   const sheetDate = sheet.evaluationDate || 'Dec 18, 2026';
 
   return (
-    <div className="official-single-sheet-content">
-      {/* Institutional Header */}
-      <div style={{ textAlign: 'center', marginBottom: '18px' }}>
-        {evsuLogo && (
-          <img
-            src={evsuLogo}
-            alt="EVSU Seal"
+    <div
+      className="official-single-sheet-content"
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        justifyContent: 'space-between',
+        minHeight: '980px',
+      }}
+    >
+      <div>
+        {/* Official 2026 EVSU Header */}
+        <EvsuDocumentHeader style={{ marginBottom: '12px' }} />
+
+        <div style={{ textAlign: 'center', marginBottom: '14px' }}>
+          <div
             style={{
-              width: '64px',
-              height: '64px',
-              objectFit: 'contain',
-              marginBottom: '6px',
+              fontSize: '15px',
+              fontWeight: 'bold',
+              letterSpacing: '1px',
+              textDecoration: 'none',
             }}
-          />
-        )}
-        <div style={{ fontSize: '13px', letterSpacing: '0.5px' }}>
-          Republic of the Philippines
+          >
+            EMPLOYEE PERFORMANCE RATING
+          </div>
         </div>
-        <div style={{ fontSize: '15.5px', fontWeight: 'bold', letterSpacing: '0.8px' }}>
-          EASTERN VISAYAS STATE UNIVERSITY
-        </div>
-        <div style={{ fontSize: '13.5px', fontWeight: 'bold' }}>
-          Ormoc Campus
-        </div>
-        <div style={{ fontSize: '12px', fontStyle: 'italic', marginBottom: '12px' }}>
-          Ormoc City
-        </div>
-        <div
-          style={{
-            fontSize: '15px',
-            fontWeight: 'bold',
-            letterSpacing: '1px',
-            textDecoration: 'none',
-          }}
-        >
-          EMPLOYEE PERFORMANCE RATING
-        </div>
-      </div>
 
       {/* EMPLOYEE INFORMATION Table Box */}
       <div
@@ -438,6 +425,10 @@ function SingleRatingSheet({
           </div>
         </div>
       </div>
+      </div>
+
+      {/* Official 2026 EVSU Footer */}
+      <EvsuDocumentFooter style={{ marginTop: '20px' }} />
     </div>
   );
 }
