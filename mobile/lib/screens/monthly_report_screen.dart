@@ -245,11 +245,21 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
     }
   }
 
+  Future<pw.MemoryImage> _loadPdfAsset(String assetPath) async {
+    final data = await rootBundle.load(assetPath);
+    return pw.MemoryImage(data.buffer.asUint8List());
+  }
+
   Future<void> _print(List<Map<String, dynamic>> rows, String coverageLabel) async {
     final user = AppScope.read(context).user!;
     setState(() => _printing = true);
     try {
-      final seal = pw.MemoryImage((await rootBundle.load('assets/images/evsu-seal.png')).buffer.asUint8List());
+      final seal = await _loadPdfAsset('assets/images/evsu-seal.png');
+      final bagongPilipinas = await _loadPdfAsset('assets/images/bagong_pilipinas.png');
+      final theImpact = await _loadPdfAsset('assets/images/the_sustainability.png');
+      final wuriBadge = await _loadPdfAsset('assets/images/wuri_badge.png');
+      final pqaBadge = await _loadPdfAsset('assets/images/pqa_badge.png');
+      final primeHrmBadge = await _loadPdfAsset('assets/images/prime_hrm_badge.png');
       final photos = <int, pw.ImageProvider>{};
       for (var i = 0; i < rows.length; i++) {
         final url = rows[i]['photoEvidenceUrl']?.toString();
@@ -258,7 +268,18 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
           photos[i] = await networkImage(url);
         } catch (_) {}
       }
-      final doc = _buildPdf(user, rows, photos, seal, coverageLabel);
+      final doc = _buildPdf(
+        user: user,
+        rows: rows,
+        photos: photos,
+        seal: seal,
+        bagongPilipinas: bagongPilipinas,
+        theImpact: theImpact,
+        wuriBadge: wuriBadge,
+        pqaBadge: pqaBadge,
+        primeHrmBadge: primeHrmBadge,
+        coverageLabel: coverageLabel,
+      );
       await Printing.layoutPdf(
         name: 'DAR_Report_${user.fullName.replaceAll(' ', '_')}_${_month}_$_year.pdf',
         onLayout: (_) async => doc.save(),
@@ -276,12 +297,30 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
       .replaceAll('—', '-')
       .replaceAll('•', '-')
       .replaceAll('’', "'")
+      .replaceAll('“', '"')
+      .replaceAll('”', '"')
       .replaceAll(RegExp(r'[^\x00-\xFF]'), '');
 
-  pw.Document _buildPdf(CurrentUser user, List<Map<String, dynamic>> rows, Map<int, pw.ImageProvider> photos,
-      pw.ImageProvider seal, String coverageLabel) {
+  pw.Document _buildPdf({
+    required CurrentUser user,
+    required List<Map<String, dynamic>> rows,
+    required Map<int, pw.ImageProvider> photos,
+    required pw.ImageProvider seal,
+    required pw.ImageProvider bagongPilipinas,
+    required pw.ImageProvider theImpact,
+    required pw.ImageProvider wuriBadge,
+    required pw.ImageProvider pqaBadge,
+    required pw.ImageProvider primeHrmBadge,
+    required String coverageLabel,
+  }) {
     final doc = pw.Document(title: 'Individual Accomplishment Report (DAR)', author: user.fullName);
-    const maroon = PdfColor.fromInt(0xFF8B0000);
+    const evsuMaroon = PdfColor.fromInt(0xFF6F000C);
+    const evsuRuleMaroon = PdfColor.fromInt(0xFF800000);
+    const evsuMottoMaroon = PdfColor.fromInt(0xFF70010C);
+    const evsuCopperRule = PdfColor.fromInt(0xFFC55A11);
+    const evsuLinkBlue = PdfColor.fromInt(0xFF0563C1);
+    const evsuTextDark = PdfColor.fromInt(0xFF221F1F);
+
     pw.Widget cell(String text, {bool bold = false}) => pw.Padding(
           padding: const pw.EdgeInsets.all(4),
           child: pw.Text(_pdfText(text),
@@ -306,29 +345,113 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
           ),
         );
 
+    pw.Widget buildHeader() => pw.Container(
+          margin: const pw.EdgeInsets.only(bottom: 10),
+          child: pw.Row(
+            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: pw.CrossAxisAlignment.center,
+            children: [
+              pw.Expanded(
+                child: pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    pw.Text('Republic of the Philippines',
+                        style: pw.TextStyle(font: pw.Font.times(), fontSize: 10, color: evsuTextDark)),
+                    pw.SizedBox(height: 1),
+                    pw.Text('EASTERN VISAYAS STATE UNIVERSITY',
+                        style: pw.TextStyle(
+                            font: pw.Font.timesBold(), fontSize: 13.5, color: evsuMaroon, letterSpacing: 0.3)),
+                    pw.Container(width: 280, height: 1.2, color: evsuRuleMaroon, margin: const pw.EdgeInsets.symmetric(vertical: 2)),
+                    pw.Text('Ormoc City', style: pw.TextStyle(font: pw.Font.times(), fontSize: 9.5, color: evsuTextDark)),
+                    pw.SizedBox(height: 4),
+                    pw.Text('EVSU ORMOC CAMPUS',
+                        style: pw.TextStyle(font: pw.Font.helvetica(), fontSize: 8.5, color: evsuTextDark)),
+                  ],
+                ),
+              ),
+              pw.Row(
+                mainAxisSize: pw.MainAxisSize.min,
+                children: [
+                  pw.Image(seal, width: 46, height: 46),
+                  pw.SizedBox(width: 6),
+                  pw.Image(bagongPilipinas, width: 50, height: 50),
+                ],
+              ),
+            ],
+          ),
+        );
+
+    pw.Widget buildFooter() => pw.Container(
+          margin: const pw.EdgeInsets.only(top: 10),
+          child: pw.Row(
+            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: pw.CrossAxisAlignment.end,
+            children: [
+              pw.Expanded(
+                child: pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    pw.Text('"Building Globally Competitive Professionals"',
+                        style: pw.TextStyle(font: pw.Font.timesItalic(), fontSize: 10.5, color: evsuMottoMaroon)),
+                    pw.Container(width: 290, height: 1.2, color: evsuCopperRule, margin: const pw.EdgeInsets.symmetric(vertical: 2)),
+                    pw.Text('BRGY. DON FELIPE LARRAZABAL 6541 ORMOC CITY, PHILIPPINES',
+                        style: pw.TextStyle(font: pw.Font.helvetica(), fontSize: 6.5, color: evsuTextDark)),
+                    pw.SizedBox(height: 1),
+                    pw.Row(children: [
+                      pw.Text('Email: ',
+                          style: pw.TextStyle(font: pw.Font.helveticaOblique(), fontSize: 6.5, color: evsuTextDark)),
+                      pw.Text('evsu.ormoc@evsu.edu.ph',
+                          style: pw.TextStyle(
+                              font: pw.Font.helvetica(),
+                              fontSize: 6.5,
+                              color: evsuLinkBlue,
+                              decoration: pw.TextDecoration.underline)),
+                      pw.Text('  |  Website: ',
+                          style: pw.TextStyle(font: pw.Font.helvetica(), fontSize: 6.5, color: evsuTextDark)),
+                      pw.Text('https://ormoc.evsu.edu.ph/',
+                          style: pw.TextStyle(
+                              font: pw.Font.helvetica(),
+                              fontSize: 6.5,
+                              color: evsuLinkBlue,
+                              decoration: pw.TextDecoration.underline)),
+                    ]),
+                  ],
+                ),
+              ),
+              pw.SizedBox(width: 10),
+              pw.Row(
+                mainAxisSize: pw.MainAxisSize.min,
+                crossAxisAlignment: pw.CrossAxisAlignment.center,
+                children: [
+                  pw.Image(theImpact, height: 18),
+                  pw.SizedBox(width: 5),
+                  pw.Image(wuriBadge, height: 16),
+                  pw.SizedBox(width: 5),
+                  pw.Image(pqaBadge, height: 28),
+                  pw.SizedBox(width: 5),
+                  pw.Image(primeHrmBadge, height: 26),
+                ],
+              ),
+            ],
+          ),
+        );
+
     doc.addPage(pw.MultiPage(
       pageFormat: PdfPageFormat.a4.landscape,
-      margin: const pw.EdgeInsets.all(28),
+      margin: const pw.EdgeInsets.fromLTRB(28, 22, 28, 20),
+      header: (_) => buildHeader(),
+      footer: (_) => buildFooter(),
       build: (_) => [
-        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.center, children: [
-          pw.Image(seal, width: 54, height: 54),
-          pw.SizedBox(width: 12),
-          pw.Column(children: [
-            pw.Text('REPUBLIC OF THE PHILIPPINES', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
-            pw.Text('EASTERN VISAYAS STATE UNIVERSITY',
-                style: pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold, color: maroon)),
-            pw.Text('Ormoc City Campus - Ormoc City, Leyte', style: const pw.TextStyle(fontSize: 9.5)),
-          ]),
-        ]),
-        pw.SizedBox(height: 8),
         pw.Container(
           padding: const pw.EdgeInsets.only(top: 6),
-          decoration: const pw.BoxDecoration(border: pw.Border(top: pw.BorderSide(width: 2))),
-          child: pw.Column(children: [
-            pw.Text('INDIVIDUAL ACCOMPLISHMENT REPORT (DAR)',
-                style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold)),
-            pw.Text('Coverage Period: ${_pdfText(coverageLabel)}', style: const pw.TextStyle(fontSize: 9.5)),
-          ]),
+          decoration: const pw.BoxDecoration(border: pw.Border(top: pw.BorderSide(width: 1.5))),
+          child: pw.Center(
+            child: pw.Column(children: [
+              pw.Text('INDIVIDUAL ACCOMPLISHMENT REPORT (DAR)',
+                  style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold)),
+              pw.Text('Coverage Period: ${_pdfText(coverageLabel)}', style: const pw.TextStyle(fontSize: 9.5)),
+            ]),
+          ),
         ),
         pw.SizedBox(height: 10),
         pw.Container(
@@ -359,6 +482,7 @@ class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
             },
             children: [
               pw.TableRow(
+                repeat: true,
                 decoration: const pw.BoxDecoration(color: PdfColors.grey200),
                 children: [
                   for (final h in [

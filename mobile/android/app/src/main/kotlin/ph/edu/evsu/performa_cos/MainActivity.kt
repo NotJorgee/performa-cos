@@ -106,6 +106,17 @@ class MainActivity : FlutterActivity() {
                     result.success(ok)
                 }
 
+                "armPresenceWatchdog" -> {
+                    PresenceWatchdogReceiver.schedule(applicationContext)
+                    PresenceWatchdogReceiver.ensureServiceRunning(applicationContext, forceClearManualStop = true)
+                    result.success(true)
+                }
+
+                "cancelPresenceWatchdog" -> {
+                    PresenceWatchdogReceiver.cancel(applicationContext)
+                    result.success(true)
+                }
+
                 "installApk" -> {
                     val path = call.argument<String>("path")
                     if (path.isNullOrBlank()) {

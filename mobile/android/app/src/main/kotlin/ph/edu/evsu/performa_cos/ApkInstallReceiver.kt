@@ -63,10 +63,12 @@ class ApkInstallReceiver : BroadcastReceiver() {
                 File(context.cacheDir, "apk_updates").deleteRecursively()
             } catch (_: Exception) {
             }
+            PresenceWatchdogReceiver.schedule(context)
+            PresenceWatchdogReceiver.ensureServiceRunning(context, forceClearManualStop = true)
             postUpdateNotification(
                 context,
                 "PerformaCOS Updated",
-                "The new version is installed. Tap to reopen PerformaCOS."
+                "The new version is installed and campus monitoring is active."
             )
             return
         }

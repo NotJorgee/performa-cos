@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_background_service/flutter_background_service.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -724,8 +725,23 @@ class PresencePermissionStatus {
 class PresenceService {
   PresenceService._();
   static final PresenceService instance = PresenceService._();
+  static const MethodChannel _watchdogChannel = MethodChannel('ph.edu.evsu.performa_cos/updater');
 
   bool _configured = false;
+
+  Future<void> _armNativeWatchdog() async {
+    if (!_isAndroidNative) return;
+    try {
+      await _watchdogChannel.invokeMethod('armPresenceWatchdog');
+    } catch (_) {}
+  }
+
+  Future<void> _cancelNativeWatchdog() async {
+    if (!_isAndroidNative) return;
+    try {
+      await _watchdogChannel.invokeMethod('cancelPresenceWatchdog');
+    } catch (_) {}
+  }
 
   Stream<Map<String, dynamic>?> get onPresenceUpdated {
     if (!_isAndroidNative) return const Stream.empty();
@@ -900,6 +916,7 @@ class PresenceService {
     } else if (triggerCheckIfRunning) {
       service.invoke('checkNow');
     }
+    await _armNativeWatchdog();
   }
 
   Future<void> pauseForUpdate() async {
@@ -911,6 +928,7 @@ class PresenceService {
   }
 
   Future<void> stopMonitoring() async {
+    await _cancelNativeWatchdog();
     await pauseForUpdate();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kLastStateKey);
