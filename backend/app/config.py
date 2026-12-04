@@ -7,10 +7,10 @@ from typing import List, Union
 
 class Settings(BaseSettings):
     APP_NAME: str = "PerformaCOS Backend API"
-    APP_VERSION: str = "1.3.2"
-    MOBILE_LATEST_VERSION: str = "1.3.2"
-    MOBILE_LATEST_BUILD: int = 16
-    MOBILE_RELEASE_NOTES: str = "Always-on overnight presence watchdog and official 2026 EVSU headers and footers on mobile DAR PDFs."
+    APP_VERSION: str = "1.3.3"
+    MOBILE_LATEST_VERSION: str = "1.3.3"
+    MOBILE_LATEST_BUILD: int = 17
+    MOBILE_RELEASE_NOTES: str = "Fixes duplicate DAR submission false-errors on gallery/slow networks and improves stability."
     MOBILE_APK_URL: str = ""
     DEBUG: bool = True
     SQL_ECHO: bool = False

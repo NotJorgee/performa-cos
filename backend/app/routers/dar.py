@@ -137,7 +137,7 @@ def submit_dar(
         if existing:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Duplicate photo evidence detected: This exact photo was already submitted for an accomplishment report. Live, unique photo documentation is required for each task.",
+                detail="Duplicate photo evidence detected: This exact photo was already submitted for a previous accomplishment report. Please capture or choose a different photo for each task.",
             )
 
     # Normalize tasks structure:

@@ -87,7 +87,10 @@ class Api {
         if (_token != null) 'Authorization': 'Bearer $_token',
       };
 
-  Future<dynamic> _send(Future<http.Response> Function() call) async {
+  Future<dynamic> _send(
+    Future<http.Response> Function() call, {
+    bool retryOnDisconnect = false,
+  }) async {
     final hadToken = _token != null;
     http.Response res;
     try {
@@ -95,7 +98,10 @@ class Api {
     } on TimeoutException {
       throw ApiException('The PerformaCOS server took too long to respond. The free cloud instance may be spinning up; please try again in a few moments.');
     } catch (_) {
-      // Retry once after 2 seconds if connection dropped during server spin-up
+      if (!retryOnDisconnect) {
+        throw ApiException('Unable to reach the PerformaCOS server. Check your connection and try again.');
+      }
+      // Retry safe read-only GETs once after 2 seconds if connection dropped during server spin-up
       try {
         await Future.delayed(const Duration(seconds: 2));
         res = await call().timeout(const Duration(seconds: 75));
@@ -139,7 +145,7 @@ class Api {
   }
 
   Future<dynamic> get(String endpoint, [Map<String, dynamic>? query]) =>
-      _send(() => http.get(_uri(endpoint, query), headers: _headers()));
+      _send(() => http.get(_uri(endpoint, query), headers: _headers()), retryOnDisconnect: true);
 
   Future<dynamic> post(String endpoint, [Object? data]) => _send(() => http.post(_uri(endpoint),
       headers: _headers(), body: data == null ? null : jsonEncode(data)));

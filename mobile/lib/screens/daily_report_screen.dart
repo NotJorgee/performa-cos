@@ -53,6 +53,7 @@ class _DailyReportScreenState extends State<DailyReportScreen> {
   Uint8List? _photo;
   _GeotagMeta? _meta;
   bool _geotagging = false;
+  bool _confirming = false;
   bool _submitting = false;
   String? _geoError;
   Map<String, dynamic>? _todayAttendance;
@@ -171,28 +172,35 @@ class _DailyReportScreenState extends State<DailyReportScreen> {
   }
 
   Future<void> _submit() async {
+    if (_submitting || _confirming || _geotagging) return;
     setState(() => _geoError = null);
     if (!(_formKey.currentState?.validate() ?? false)) return;
     if (_photo == null) {
-      setState(() => _geoError = 'Live photo evidence is strictly required for daily task logging.');
+      setState(() => _geoError = 'Photo evidence is required for daily task logging.');
       return;
     }
     if (_meta == null) {
-      setState(() => _geoError = 'Geotag verification metadata is missing. Please capture or retake a photo.');
+      setState(() => _geoError = 'Geotag verification metadata is missing. Please capture or choose a photo again.');
       return;
     }
 
-    final confirmed = await showConfirmDialog(
-      context,
-      title: 'Submit Daily Accomplishment Report?',
-      message:
-          'Are you sure you want to submit your Daily Accomplishment Report for today with verified geotagged photo evidence? Once submitted, it will be routed for department review.',
-      confirmText: 'Submit Report',
-      cancelText: 'Cancel',
-      variant: 'brand',
-      icon: Icons.assignment_turned_in_outlined,
-    );
-    if (!confirmed) return;
+    setState(() => _confirming = true);
+    bool confirmed = false;
+    try {
+      confirmed = await showConfirmDialog(
+        context,
+        title: 'Submit Daily Accomplishment Report?',
+        message:
+            'Are you sure you want to submit your Daily Accomplishment Report for today with verified geotagged photo evidence? Once submitted, it will be routed for department review.',
+        confirmText: 'Submit Report',
+        cancelText: 'Cancel',
+        variant: 'brand',
+        icon: Icons.assignment_turned_in_outlined,
+      );
+    } finally {
+      if (mounted) setState(() => _confirming = false);
+    }
+    if (!confirmed || !mounted) return;
 
     setState(() => _submitting = true);
     final meta = _meta!;
@@ -342,9 +350,9 @@ class _DailyReportScreenState extends State<DailyReportScreen> {
               TextField(
                   controller: _remarks, decoration: const InputDecoration(hintText: 'Optional notes or operational observations')),
               const SizedBox(height: 18),
-              const FieldLabel('Live Photo Evidence', required: true),
+              const FieldLabel('Photo Evidence (Camera or Gallery)', required: true),
               const MutedText(
-                  'Capture live photo evidence of your completed task. Physical presence within campus grounds will be verified and stamped with a geotag badge.',
+                  'Take a photo or choose an image from your gallery. Physical presence within campus grounds will be verified and stamped with a geotag badge.',
                   size: 12),
               const SizedBox(height: 10),
               _photo == null ? _viewfinder() : _preview(),
@@ -352,7 +360,7 @@ class _DailyReportScreenState extends State<DailyReportScreen> {
               SizedBox(
                 height: 50,
                 child: ElevatedButton.icon(
-                  onPressed: _submitting || _geotagging || _photo == null ? null : _submit,
+                  onPressed: _submitting || _confirming || _geotagging || _photo == null ? null : _submit,
                   icon: _submitting ? const Icon(Icons.place, size: 17) : const SizedBox.shrink(),
                   label: Text(_submitting ? 'Submitting Verified Accomplishment Report...' : 'Submit DAR'),
                 ),
@@ -392,7 +400,7 @@ class _DailyReportScreenState extends State<DailyReportScreen> {
             ),
           ]),
           const SizedBox(height: 12),
-          const Text('Attach Live Photo Evidence',
+          const Text('Attach Photo Evidence',
               style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: AppColors.brand700)),
           const SizedBox(height: 6),
           const MutedText(
