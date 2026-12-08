@@ -1326,11 +1326,11 @@ export default function EvaluationManagement({
               <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                 {/* Option 1: Confirm Offboarding */}
                 <div style={{ border: '1px solid var(--line)', borderRadius: '8px', padding: '12px 14px', background: '#fff' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
                     <div>
                       <b style={{ color: 'var(--red-600)', fontSize: '13.5px' }}>Resolution A: Uphold Non-Renewal &amp; Offboard</b>
                       <p className="muted" style={{ margin: '2px 0 0', fontSize: '12px' }}>
-                        Accepts supervisory non-renewal recommendation. Disables portal access and moves personnel to archived directory.
+                        Agree with the Department Head. Ends the contract, closes portal access, and archives the employee record.
                       </p>
                     </div>
                     <button
@@ -1349,7 +1349,7 @@ export default function EvaluationManagement({
                 <div style={{ border: '1px solid var(--line)', borderRadius: '8px', padding: '12px 14px', background: '#fff' }}>
                   <b style={{ color: 'var(--amber-600)', fontSize: '13.5px' }}>Resolution B: Execute Intervention Transfer</b>
                   <p className="muted" style={{ margin: '2px 0 10px', fontSize: '12px' }}>
-                    Overrules contract termination by reassigning the employee to a new department for their next contract cycle.
+                    Move the employee to another department and renew their contract for the next term.
                   </p>
                   <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
                     <select
@@ -1379,18 +1379,18 @@ export default function EvaluationManagement({
 
                 {/* Option 3: Overrule and Authorize Evaluation */}
                 <div style={{ border: '1px solid var(--line)', borderRadius: '8px', padding: '12px 14px', background: '#fff' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
                     <div>
                       <b style={{ color: 'var(--green-700)', fontSize: '13.5px' }}>Resolution C: Overrule &amp; Authorize Evaluation</b>
                       <p className="muted" style={{ margin: '2px 0 0', fontSize: '12px' }}>
-                        Disputes or resolves the non-renewal in administrative conference. Clears employee for standard Immediate Supervisor performance evaluation.
+                        Keep the employee in their current department and send them back to the Department Head for a formal rubric evaluation.
                       </p>
                     </div>
                     <button
                       type="button"
-                      className="btn btn-sm btn-primary"
+                      className="btn btn-sm"
                       disabled={isSubmitting}
-                      style={{ fontWeight: 700, whiteSpace: 'nowrap', cursor: 'pointer' }}
+                      style={{ background: 'var(--green-700)', color: '#fff', borderColor: 'var(--green-700)', fontWeight: 700, whiteSpace: 'nowrap', cursor: 'pointer' }}
                       onClick={() => handleMediationDecision('authorize_eval')}
                     >
                       Authorize Evaluation
