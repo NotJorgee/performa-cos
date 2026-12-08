@@ -507,10 +507,11 @@ export default function EmployeeAttendance({ currentUser, onBack = null, onNavig
 
             return (
               <div className="card" style={{ padding: '24px', marginBottom: '22px' }}>
-                <div className="flex-between" style={{ marginBottom: '16px', flexWrap: 'wrap', gap: '14px', alignItems: 'center' }}>
-                  <div>
+                <div className="flex-between" style={{ marginBottom: '16px', flexWrap: 'wrap', gap: '12px', alignItems: 'flex-start' }}>
+                  <div style={{ flex: '1 1 240px', minWidth: 0 }}>
                     <h3 style={{ margin: '0 0 8px', fontSize: '19px', display: 'flex', alignItems: 'center', gap: '9px' }}>
-                      <MapPin size={22} color="var(--brand-700)" /> Today's Campus Presence
+                      <MapPin size={22} color="var(--brand-700)" style={{ flexShrink: 0 }} />
+                      <span>Today's Campus Presence</span>
                     </h3>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
                       <span style={{ fontSize: '16.5px', fontWeight: 700, color: 'var(--ink-900)' }}>
@@ -530,7 +531,15 @@ export default function EmployeeAttendance({ currentUser, onBack = null, onNavig
                   </div>
                   <span
                     className={`badge ${badgeClass}`}
-                    style={{ fontSize: '12.5px', padding: '5px 12px', fontWeight: 700 }}
+                    style={{
+                      fontSize: '12.5px',
+                      padding: '5px 12px',
+                      fontWeight: 700,
+                      maxWidth: '100%',
+                      whiteSpace: 'normal',
+                      lineHeight: 1.35,
+                      textAlign: 'left',
+                    }}
                   >
                     {displayBadge}
                   </span>

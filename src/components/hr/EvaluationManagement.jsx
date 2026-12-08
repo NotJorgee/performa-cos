@@ -254,9 +254,10 @@ export default function EvaluationManagement({
             finalGrade: finalScore,
             interpretation: ratingLabel || 'Pending Rating',
             supervisorRecommendation:
-              deptHeadEndorsement === 'Not Recommended'
-                ? 'Not Recommended'
-                : 'Recommended for Renewal',
+              ev?.qualitative_recommendations ||
+              (deptHeadEndorsement === 'Not Recommended'
+                ? 'Not Recommended for Renewal'
+                : 'Recommended for Renewal'),
             supervisorStrengths:
               ev?.qualitative_strengths ||
               ev?.qualitative_recommendations ||
@@ -324,8 +325,8 @@ export default function EvaluationManagement({
       setHrRenewalDecision('No');
       setHrRenewalRemarks(emp.finalContractRemarks || '');
     } else {
-      const isRecommended =
-        (emp.evaluationScores?.supervisorRecommendation || emp.deptHeadEndorsement) !== 'Not Recommended';
+      const recText = String(emp.evaluationScores?.supervisorRecommendation || emp.deptHeadEndorsement || '');
+      const isRecommended = !recText.includes('Not Recommended');
       setHrRenewalDecision(isRecommended ? 'Yes' : 'No');
       setHrRenewalRemarks('');
     }
@@ -437,22 +438,31 @@ export default function EvaluationManagement({
         const targetDeptId = targetDept ? targetDept.id : parseInt(transferTargetDeptId, 10);
         const targetDeptName = targetDept ? targetDept.name : transferTargetDeptId;
 
+        let res = null;
         if (mediateEmp.renewalId && api?.renewals?.mediate && targetDeptId) {
-          await api.renewals.mediate(mediateEmp.renewalId, {
+          res = await api.renewals.mediate(mediateEmp.renewalId, {
             resolution: 'transfer',
             target_department_id: targetDeptId,
           });
         } else if (targetDeptId && api?.users?.transferDepartment) {
           await api.users.transferDepartment(mediateEmp.id, targetDeptId);
         }
+        const formattedNewEnd = res?.contract_end_date
+          ? new Date(res.contract_end_date).toLocaleDateString('en-US', {
+              year: 'numeric',
+              month: 'short',
+              day: '2-digit',
+            })
+          : null;
         setEmployees((prev) =>
           prev.map((e) =>
             e.id === mediateEmp.id
               ? {
                   ...e,
-                  routingStatus: 'Awaiting Dept Head Endorsement',
-                  deptHeadEndorsement: 'Awaiting Dept Head Review',
+                  routingStatus: 'Contract Renewed',
+                  deptHeadEndorsement: 'Recommended (Overruled by HR)',
                   department: targetDeptName,
+                  ...(formattedNewEnd ? { contractEndDate: formattedNewEnd } : {}),
                 }
               : e
           )
@@ -463,7 +473,7 @@ export default function EvaluationManagement({
           newDepartment: targetDeptName,
         });
         setToastMsg(
-          `HR Mediation resolved: "${mediateEmp.fullName}" transferred to ${targetDeptName} and routed for fresh supervisory review.`
+          `HR Mediation resolved: "${mediateEmp.fullName}" transferred to ${targetDeptName} and contract renewed for the next cycle.`
         );
       } else if (actionType === 'authorize_eval') {
         if (mediateEmp.renewalId && api?.renewals?.mediate) {
@@ -1250,7 +1260,7 @@ export default function EvaluationManagement({
             if (e.target === e.currentTarget) setMediateEmp(null);
           }}
         >
-          <div className="modal-card" style={{ maxWidth: '600px', width: '92%', borderRadius: '12px', background: '#fff', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.35)', overflow: 'hidden' }}>
+          <div className="modal-card" style={{ maxWidth: '600px', width: '92%', borderRadius: '12px', background: '#fff', maxHeight: '94vh', overflowY: 'auto', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.35)' }}>
             <div className="modal-header" style={{ padding: '16px 20px', borderBottom: '1px solid var(--line)', background: '#fff' }}>
               <div className="card-title" style={{ margin: 0, color: 'var(--red-600)', display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <AlertTriangle size={18} color="var(--red-600)" />
@@ -1417,7 +1427,7 @@ export default function EvaluationManagement({
             if (e.target === e.currentTarget) setOffboardEmp(null);
           }}
         >
-          <div className="modal-card" style={{ maxWidth: '500px', width: '92%', borderRadius: '12px', background: '#fff', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.35)', overflow: 'hidden' }}>
+          <div className="modal-card" style={{ maxWidth: '500px', width: '92%', borderRadius: '12px', background: '#fff', maxHeight: '94vh', overflowY: 'auto', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.35)' }}>
             <div className="modal-header" style={{ padding: '16px 20px', borderBottom: '1px solid var(--line)', background: '#fff' }}>
               <div className="card-title" style={{ margin: 0, color: 'var(--red-600)', display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <Archive size={18} color="var(--red-600)" />
@@ -1673,43 +1683,48 @@ export default function EvaluationManagement({
                     <Award size={16} style={{ color: 'var(--primary)' }} />
                     Supervisor Evaluation &amp; Renewal Recommendation:
                   </div>
-                  <span
-                    className="badge"
-                    style={{
-                      background:
-                        (finalizeEmp.evaluationScores?.supervisorRecommendation || finalizeEmp.deptHeadEndorsement) ===
-                        'Not Recommended'
-                          ? '#fee2e2'
-                          : '#dcfce7',
-                      color:
-                        (finalizeEmp.evaluationScores?.supervisorRecommendation || finalizeEmp.deptHeadEndorsement) ===
-                        'Not Recommended'
-                          ? '#b91c1c'
-                          : '#15803d',
-                      border:
-                        (finalizeEmp.evaluationScores?.supervisorRecommendation || finalizeEmp.deptHeadEndorsement) ===
-                        'Not Recommended'
-                          ? '1px solid #fecaca'
-                          : '1px solid #bbf7d0',
-                      fontWeight: 700,
-                      padding: '3px 9px',
-                      fontSize: '11.5px',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '4px',
-                    }}
-                  >
-                    {(finalizeEmp.evaluationScores?.supervisorRecommendation || finalizeEmp.deptHeadEndorsement) ===
-                    'Not Recommended' ? (
-                      <>
-                        <X size={12} /> Not Recommended for Renewal
-                      </>
-                    ) : (
-                      <>
-                        <Check size={12} /> Recommended for Renewal
-                      </>
-                    )}
-                  </span>
+                  {(() => {
+                    const recLabel = String(
+                      finalizeEmp.evaluationScores?.supervisorRecommendation ||
+                        finalizeEmp.deptHeadEndorsement ||
+                        'Recommended for Renewal'
+                    );
+                    const isNotRec = recLabel.includes('Not Recommended');
+                    const isConditional = !isNotRec && recLabel.toLowerCase().includes('condition');
+                    const badgeStyle = isNotRec
+                      ? { background: '#fee2e2', color: '#b91c1c', border: '1px solid #fecaca' }
+                      : isConditional
+                      ? { background: '#fef3c7', color: '#b45309', border: '1px solid #fde68a' }
+                      : { background: '#dcfce7', color: '#15803d', border: '1px solid #bbf7d0' };
+                    return (
+                      <span
+                        className="badge"
+                        style={{
+                          ...badgeStyle,
+                          fontWeight: 700,
+                          padding: '3px 9px',
+                          fontSize: '11.5px',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                        }}
+                      >
+                        {isNotRec ? (
+                          <>
+                            <X size={12} /> Not Recommended for Renewal
+                          </>
+                        ) : isConditional ? (
+                          <>
+                            <AlertTriangle size={12} /> Recommended with Conditions
+                          </>
+                        ) : (
+                          <>
+                            <Check size={12} /> Recommended for Renewal
+                          </>
+                        )}
+                      </span>
+                    );
+                  })()}
                 </div>
 
                 {/* Supervisor Written Remarks */}

@@ -203,7 +203,11 @@ class LocalNotificationsService {
       final message = (n['message'] ?? '').toString().trim();
       final route = normalizeNotificationRoute(n['actionView']?.toString());
       final category = (n['category'] ?? '').toString();
-      final isUrgent = category == 'contract_window_14' || category == 'leave_status';
+      final isUrgent = category == 'contract_window_14' ||
+          category == 'contract_window_7' ||
+          category == 'contract_window_final' ||
+          category == 'contract_window_final_hr' ||
+          category == 'leave_status';
 
       await showAlert(
         id: 10000 + (id % 50000),

@@ -402,13 +402,17 @@ export default function DailyReporting({
                 padding: '12px 16px',
                 marginBottom: '24px',
                 display: 'inline-flex',
+                flexWrap: 'wrap',
+                justifyContent: 'center',
                 alignItems: 'center',
-                gap: '8px',
+                gap: '6px 8px',
+                maxWidth: '100%',
+                boxSizing: 'border-box',
                 fontSize: '13px',
                 color: '#64748b',
               }}
             >
-              <Calendar size={15} />
+              <Calendar size={15} style={{ flexShrink: 0 }} />
               <span>
                 Today: <strong>{new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' })}</strong>
               </span>

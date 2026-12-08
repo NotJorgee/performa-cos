@@ -5,7 +5,7 @@ import datetime
 from typing import Optional, List, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
-from sqlalchemy import func, desc, extract
+from sqlalchemy import func, desc, extract, or_
 
 from ..database import get_db
 from ..auth import get_current_user
@@ -138,10 +138,11 @@ def get_depthead_dashboard_metrics(
         subordinates_query = subordinates_query.filter(models.UserAccount.department_id.in_(target_ids))
     total_subordinates = subordinates_query.count()
 
-    # Pending supervisor evaluations
+    # Pending supervisor evaluations (active, non-archived COS staff only)
     pending_evals_query = db.query(models.EvaluationRecord).join(
         models.UserAccount, models.EvaluationRecord.employee_id == models.UserAccount.id
     ).filter(
+        models.UserAccount.is_archived == False,
         models.EvaluationRecord.supervisor_score == None,
         models.EvaluationRecord.status.notin_(["Completed", "Rejected"]),
     )
@@ -149,15 +150,34 @@ def get_depthead_dashboard_metrics(
         pending_evals_query = pending_evals_query.filter(models.UserAccount.department_id.in_(target_ids))
     pending_reviews = pending_evals_query.count()
 
-    # Pending renewal intent reviews
-    pending_intents_query = db.query(models.RenewalApplication).join(
+    # Pending renewal intent reviews (matches IntentReview.jsx queue 1-to-1)
+    pht_today = (datetime.datetime.utcnow() + datetime.timedelta(hours=8)).date()
+    intent_rows_query = db.query(models.RenewalApplication, models.UserAccount).join(
         models.UserAccount, models.RenewalApplication.employee_id == models.UserAccount.id
     ).filter(
-        models.RenewalApplication.department_head_endorsement == None,
+        models.UserAccount.role == "COS Employee",
+        models.UserAccount.is_archived == False,
     )
     if target_ids:
-        pending_intents_query = pending_intents_query.filter(models.UserAccount.department_id.in_(target_ids))
-    pending_intents = pending_intents_query.count()
+        intent_rows_query = intent_rows_query.filter(models.UserAccount.department_id.in_(target_ids))
+
+    latest_per_emp: Dict[int, tuple] = {}
+    for renewal_row, user_row in intent_rows_query.order_by(models.RenewalApplication.id.asc()).all():
+        latest_per_emp[user_row.id] = (renewal_row, user_row)
+
+    pending_intents = 0
+    for renewal_row, user_row in latest_per_emp.values():
+        if renewal_row.status == "Declined" or renewal_row.hrmo_approval in ("Approved", "Declined"):
+            continue
+        if (
+            user_row.contract_start_date
+            and user_row.contract_start_date <= pht_today
+            and renewal_row.submitted_at
+            and renewal_row.submitted_at.date() < user_row.contract_start_date
+        ):
+            continue
+        if renewal_row.department_head_endorsement in (None, "Overruled"):
+            pending_intents += 1
 
     return {
         "totalSubordinates": total_subordinates,

@@ -1214,11 +1214,34 @@ def mediate_renewal_rejection(
 
         old_dept_name = emp.department.name if emp.department else "Previous Department"
         emp.department_id = target_dept.id
-        renewal.department_head_endorsement = None
-        renewal.status = "Submitted"
+
+        # Extend contract for the next cycle under the receiving department
+        emp.total_contracts = (emp.total_contracts or 0) + 1
+        pht_today = (datetime.datetime.utcnow() + datetime.timedelta(hours=8)).date()
+        if emp.contract_start_date is None or emp.contract_end_date is None:
+            new_start = pht_today
+            emp.contract_start_date = new_start
+        elif emp.contract_end_date < pht_today - datetime.timedelta(days=1):
+            new_start = pht_today
+            emp.contract_start_date = new_start
+        else:
+            new_start = emp.contract_end_date + datetime.timedelta(days=1)
+
+        from .routers.system_settings import get_system_setting, calculate_contract_end_date
+        policy_val = get_system_setting(db, "cos_contract_duration_months", default="6")
+        try:
+            policy_months = int(policy_val)
+        except ValueError:
+            policy_months = 6
+        emp.contract_end_date = calculate_contract_end_date(new_start, policy_months)
+        formatted_end = emp.contract_end_date.strftime("%B %d, %Y")
+
+        renewal.department_head_endorsement = "Overruled"
+        renewal.hrmo_approval = "Approved"
+        renewal.status = "Approved"
         renewal.mar_narrative = (
             (renewal.mar_narrative + "\n" if renewal.mar_narrative else "")
-            + f"[HRMO Mediation - Intervention Transfer]: Transferred from {old_dept_name} to {target_dept.name}. Cleared for new departmental review."
+            + f"[HRMO Mediation - Intervention Transfer]: Transferred from {old_dept_name} to {target_dept.name}. Contract renewed through {formatted_end}."
         )
 
         ev = (
@@ -1230,8 +1253,8 @@ def mediate_renewal_rejection(
         if ev:
             ev.is_fast_track_rejected = False
             if ev.status == "Rejected":
-                ev.status = "Open"
-                ev.rating_label = None
+                ev.status = "Completed"
+                ev.rating_label = ev.rating_label or "Transferred (HR Mediation)"
 
         new_head = (
             db.query(models.UserAccount)
@@ -1246,19 +1269,19 @@ def mediate_renewal_rejection(
             db.add(
                 models.Notification(
                     user_id=new_head.id,
-                    title=f"Transferred COS Personnel for Review: {emp.full_name}",
-                    message=f"HRMO executed an intervention transfer placing {emp.full_name} into {target_dept.name}. Please review their renewal intent and DAR portfolio.",
+                    title=f"Transferred COS Personnel Assigned: {emp.full_name}",
+                    message=f"HRMO executed an intervention transfer assigning {emp.full_name} to {target_dept.name} with contract renewed through {formatted_end}.",
                     category="contract",
                     is_read=False,
-                    action_view="intent_review",
+                    action_view="employee_records",
                     created_at=now,
                 )
             )
         db.add(
             models.Notification(
                 user_id=emp.id,
-                title="Department Intervention Transfer Executed",
-                message=f"HRMO resolved your mediation by transferring your assignment to {target_dept.name} for fresh departmental evaluation.",
+                title="Department Intervention Transfer & Renewal Approved",
+                message=f"HRMO resolved your mediation by transferring your assignment to {target_dept.name} and renewing your contract through {formatted_end}.",
                 category="contract",
                 is_read=False,
                 action_view="contract_status",
@@ -1270,14 +1293,16 @@ def mediate_renewal_rejection(
             db=db,
             action="HR_MEDIATION_TRANSFER",
             target_scope=f"Renewal #{renewal.id} ({emp.full_name})",
-            operation_details=f"Transferred from {old_dept_name} to {target_dept.name} and reopened renewal endorsement.",
+            operation_details=f"Transferred from {old_dept_name} to {target_dept.name} and renewed contract through {formatted_end}.",
             user=current_user,
         )
         return {
-            "message": f"Employee transferred to {target_dept.name} and cleared for departmental review.",
+            "message": f"Employee transferred to {target_dept.name} and contract renewed through {formatted_end}.",
             "resolution": "transfer",
             "status": renewal.status,
+            "hrmo_approval": renewal.hrmo_approval,
             "department_id": target_dept.id,
+            "contract_end_date": emp.contract_end_date.isoformat(),
         }
 
     if resolution == "authorize_eval":

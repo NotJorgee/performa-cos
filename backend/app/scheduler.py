@@ -16,12 +16,15 @@ from .routers.audit import log_audit
 
 def evaluate_contract_deadlines(db: Session) -> Dict[str, Any]:
     """
-    Scans all active COS Employee accounts and evaluates contract expiration milestones.
-    Dispatches in-app notifications and SMTP emails for the 30-day and 14-day renewal windows.
-    Guarantees idempotency (no duplicate spam per cycle).
+    Scans all active COS Employee accounts and evaluates escalating contract expiration milestones:
+    - 25–30 days remaining: 30-day window opened (once per 15 days)
+    - 10–14 days remaining: 14-day urgent warning (once per 10 days)
+    - 4–7 days remaining: 7-day critical reminder (every 2 days)
+    - 0–3 days remaining: final daily countdown (every day + daily HR escalation notice)
+    Guarantees idempotency (no duplicate spam within each cadence window).
     """
-    today = datetime.date.today()
     now = datetime.datetime.utcnow()
+    today = (now + datetime.timedelta(hours=8)).date()
 
     # Scan active, non-archived COS Employees with valid contract_end_date
     employees = (
@@ -47,17 +50,34 @@ def evaluate_contract_deadlines(db: Session) -> Dict[str, Any]:
             if days_remaining < 0 or days_remaining > 30:
                 continue
 
-            # Check if employee has already submitted their renewal intent
-            has_submitted_intent = (
+            # Check if employee has already submitted a renewal intent/decision for this cycle
+            latest_renewal = (
                 db.query(models.RenewalApplication)
                 .filter(
                     models.RenewalApplication.employee_id == emp.id,
-                    models.RenewalApplication.status.in_(["Submitted", "Approved", "In Progress", "Pending HRMO"]),
+                    models.RenewalApplication.status.in_([
+                        "Submitted",
+                        "Under Review",
+                        "Approved",
+                        "In Progress",
+                        "Pending HRMO",
+                        "Pending HR Mediation",
+                        "Declined",
+                    ]),
                 )
+                .order_by(models.RenewalApplication.id.desc())
                 .first()
             )
-            if has_submitted_intent:
-                continue
+            if latest_renewal:
+                sub_date = latest_renewal.submitted_at.date() if latest_renewal.submitted_at else None
+                is_prior_term = bool(
+                    emp.contract_start_date
+                    and emp.contract_start_date <= today
+                    and sub_date
+                    and sub_date < emp.contract_start_date
+                )
+                if not is_prior_term:
+                    continue
 
             # Check user notification preference
             prefs = (
@@ -70,7 +90,6 @@ def evaluate_contract_deadlines(db: Session) -> Dict[str, Any]:
 
             # 1. 30-Day Window Reminder (between 25 and 30 days)
             if 25 <= days_remaining <= 30:
-                # Idempotency check: don't re-alert if notified in the last 15 days
                 already_notified = (
                     db.query(models.Notification)
                     .filter(
@@ -109,7 +128,6 @@ def evaluate_contract_deadlines(db: Session) -> Dict[str, Any]:
 
             # 2. 14-Day Urgent Reminder (between 10 and 14 days)
             elif 10 <= days_remaining <= 14:
-                # Idempotency check: don't re-alert if notified in the last 10 days
                 already_notified_14 = (
                     db.query(models.Notification)
                     .filter(
@@ -143,6 +161,109 @@ def evaluate_contract_deadlines(db: Session) -> Dict[str, Any]:
                         "employee_id": emp.id,
                         "name": emp.full_name,
                         "type": "14_day_urgent",
+                        "days_remaining": days_remaining,
+                    })
+
+            # 3. 7-Day Critical Window (4–7 days remaining; fires every 2 days)
+            elif 4 <= days_remaining <= 7:
+                already_notified_7 = (
+                    db.query(models.Notification)
+                    .filter(
+                        models.Notification.user_id == emp.id,
+                        models.Notification.category == "contract_window_7",
+                        models.Notification.created_at >= now - datetime.timedelta(hours=44),
+                    )
+                    .first()
+                )
+                if not already_notified_7:
+                    db.add(
+                        models.Notification(
+                            user_id=emp.id,
+                            title=f"Critical: Contract Expiring in {days_remaining} Days",
+                            message=f"Critical Reminder: Your Contract of Service ends on {emp.contract_end_date} ({days_remaining} days left). Please submit your renewal decision immediately.",
+                            category="contract_window_7",
+                            is_read=False,
+                            action_view="contract_status",
+                            created_at=now,
+                        )
+                    )
+                    if emp.email:
+                        send_contract_window_alert_email(
+                            to=emp.email,
+                            emp_name=emp.full_name,
+                            days_left=days_remaining,
+                            end_date=str(emp.contract_end_date),
+                        )
+                    alerts_dispatched += 1
+                    alert_details.append({
+                        "employee_id": emp.id,
+                        "name": emp.full_name,
+                        "type": "7_day_critical",
+                        "days_remaining": days_remaining,
+                    })
+
+            # 4. Final 3-Day Daily Countdown (0–3 days remaining; fires daily + alerts HR)
+            elif 0 <= days_remaining <= 3:
+                already_notified_final = (
+                    db.query(models.Notification)
+                    .filter(
+                        models.Notification.user_id == emp.id,
+                        models.Notification.category == "contract_window_final",
+                        models.Notification.created_at >= now - datetime.timedelta(hours=20),
+                    )
+                    .first()
+                )
+                if not already_notified_final:
+                    day_label = "Today" if days_remaining == 0 else f"in {days_remaining} {'Day' if days_remaining == 1 else 'Days'}"
+                    db.add(
+                        models.Notification(
+                            user_id=emp.id,
+                            title=f"Final Notice: Contract Expires {day_label}",
+                            message=(
+                                f"Immediate Action Required: Your Contract of Service expires {'today' if days_remaining == 0 else day_label} ({emp.contract_end_date}). "
+                                "Submit your renewal declaration now to prevent service interruption."
+                            ),
+                            category="contract_window_final",
+                            is_read=False,
+                            action_view="contract_status",
+                            created_at=now,
+                        )
+                    )
+                    if emp.email:
+                        send_contract_window_alert_email(
+                            to=emp.email,
+                            emp_name=emp.full_name,
+                            days_left=days_remaining,
+                            end_date=str(emp.contract_end_date),
+                        )
+                    hr_title = f"Contract Expiring {day_label}: {emp.full_name}"
+                    hr_already = (
+                        db.query(models.Notification)
+                        .filter(
+                            models.Notification.target_role == "HR Personnel",
+                            models.Notification.category == "contract_window_final_hr",
+                            models.Notification.title == hr_title,
+                            models.Notification.created_at >= now - datetime.timedelta(hours=20),
+                        )
+                        .first()
+                    )
+                    if not hr_already:
+                        db.add(
+                            models.Notification(
+                                target_role="HR Personnel",
+                                title=hr_title,
+                                message=f"{emp.full_name} has not yet submitted a renewal intent and their contract expires {day_label.lower()} ({emp.contract_end_date}).",
+                                category="contract_window_final_hr",
+                                is_read=False,
+                                action_view="evaluation_management",
+                                created_at=now,
+                            )
+                        )
+                    alerts_dispatched += 1
+                    alert_details.append({
+                        "employee_id": emp.id,
+                        "name": emp.full_name,
+                        "type": "final_daily_countdown",
                         "days_remaining": days_remaining,
                     })
 
