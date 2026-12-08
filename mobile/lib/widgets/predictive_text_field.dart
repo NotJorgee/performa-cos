@@ -40,11 +40,14 @@ class _PredictiveTextFieldState extends State<PredictiveTextField> {
   Timer? _debounce;
   String _ghost = '';
   String _lastFetched = '';
+  String _prevText = '';
+  int _reqSeq = 0;
   bool _justAccepted = false;
 
   @override
   void initState() {
     super.initState();
+    _prevText = widget.controller.text;
     widget.controller.addListener(_onChanged);
   }
 
@@ -57,18 +60,37 @@ class _PredictiveTextFieldState extends State<PredictiveTextField> {
 
   void _onChanged() {
     _debounce?.cancel();
-    final trimmed = widget.controller.text.trim();
+    _reqSeq++;
+    final current = widget.controller.text;
+    final prev = _prevText;
+    _prevText = current;
+    final trimmed = current.trim();
     if (!widget.enabled || trimmed.length < 3) {
+      _lastFetched = '';
       if (_ghost.isNotEmpty) setState(() => _ghost = '');
       return;
     }
-    _debounce = Timer(const Duration(milliseconds: 350), () => _fetch(widget.controller.text));
+
+    // Clear stale suggestion immediately unless user typed characters matching its start
+    final curGhost = _ghost.trim();
+    if (curGhost.isNotEmpty && current != prev) {
+      var sep = ' ';
+      if (prev.endsWith(' ') || prev.endsWith('\n') || RegExp(r'^[,.;:]').hasMatch(curGhost)) sep = '';
+      final projected = '$prev$sep$curGhost';
+      if (current.length > prev.length && current.startsWith(prev) && projected.startsWith(current)) {
+        setState(() => _ghost = projected.substring(current.length));
+      } else {
+        setState(() => _ghost = '');
+      }
+    }
+
+    _debounce = Timer(const Duration(milliseconds: 300), () => _fetch(current, _reqSeq));
   }
 
-  Future<void> _fetch(String text) async {
-    final trimmed = text.trim();
-    if (trimmed == _lastFetched) return;
-    _lastFetched = trimmed;
+  Future<void> _fetch(String text, int seq) async {
+    final normKey = text.replaceFirst(RegExp(r'\s+$'), ' ');
+    if (normKey == _lastFetched) return;
+    _lastFetched = normKey;
     try {
       final res = await Api.instance.predictText({
         'context_type': widget.contextType,
@@ -77,13 +99,19 @@ class _PredictiveTextFieldState extends State<PredictiveTextField> {
         'employee_role': widget.role,
         'department': widget.department,
       });
-      if (!mounted) return;
-      // Discard if the user kept typing while the request was in flight
-      if (widget.controller.text.trim() == trimmed) {
-        setState(() => _ghost = (res['ghost_text'] ?? '').toString());
+      if (!mounted || seq != _reqSeq) return;
+      final activeNorm = widget.controller.text.replaceFirst(RegExp(r'\s+$'), ' ');
+      if (widget.controller.text.trim().length >= 3 && activeNorm == normKey) {
+        final nextGhost = (res['ghost_text'] ?? '').toString();
+        setState(() => _ghost = nextGhost);
+        if (nextGhost.isEmpty) _lastFetched = '';
+      } else {
+        _lastFetched = '';
+        if (_ghost.isNotEmpty) setState(() => _ghost = '');
       }
     } catch (_) {
-      // Predictive text is best-effort.
+      _lastFetched = '';
+      if (mounted && _ghost.isNotEmpty) setState(() => _ghost = '');
     }
   }
 
@@ -97,7 +125,8 @@ class _PredictiveTextFieldState extends State<PredictiveTextField> {
     var sep = ' ';
     if (current.endsWith(' ') || current.endsWith('\n') || RegExp(r'^[,.;:]').hasMatch(ghost)) sep = '';
     final next = '$current$sep$ghost';
-    _lastFetched = next.trim();
+    _lastFetched = next.replaceFirst(RegExp(r'\s+$'), ' ');
+    _prevText = next;
     widget.controller.value = TextEditingValue(
       text: next,
       selection: TextSelection.collapsed(offset: next.length),

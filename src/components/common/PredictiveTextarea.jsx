@@ -35,7 +35,16 @@ export default function PredictiveTextarea({
   const textareaRef = useRef(null);
   const backdropRef = useRef(null);
   const debounceTimerRef = useRef(null);
+  const abortControllerRef = useRef(null);
   const lastFetchedTextRef = useRef('');
+  const prevValueRef = useRef(value || '');
+  const ghostTextRef = useRef('');
+
+  const updateGhost = useCallback((nextGhost) => {
+    const val = nextGhost || '';
+    ghostTextRef.current = val;
+    setGhostText(val);
+  }, []);
 
   // Synchronize scroll between textarea and ghost text backdrop
   const handleScroll = (e) => {
@@ -45,91 +54,136 @@ export default function PredictiveTextarea({
     }
   };
 
-  // Fetch predictive ghost text from API with debounce
+  // Fetch predictive ghost text from API with debounce and request cancellation
   const fetchPrediction = useCallback(
     async (text) => {
       const trimmed = (text || '').trim();
+      const normKey = (text || '').replace(/\s+$/, ' ');
       if (disabled || trimmed.length < 3) {
-        setGhostText('');
+        updateGhost('');
         return;
       }
-      if (trimmed === lastFetchedTextRef.current) return;
-      lastFetchedTextRef.current = trimmed;
+      if (normKey === lastFetchedTextRef.current) return;
+      lastFetchedTextRef.current = normKey;
+
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
 
       try {
-        const res = await api.ai.predictText({
-          context_type: contextType,
-          current_text: text || '',
-          field_name: fieldName,
-          employee_role: role,
-          department: department,
-          dimension_scores: dimensionScores,
-          recent_tasks: recentTasks,
-          item_context: itemContext,
-        });
+        const res = await api.ai.predictText(
+          {
+            context_type: contextType,
+            current_text: text || '',
+            field_name: fieldName,
+            employee_role: role,
+            department: department,
+            dimension_scores: dimensionScores,
+            recent_tasks: recentTasks,
+            item_context: itemContext,
+          },
+          controller.signal
+        );
+
+        if (controller.signal.aborted) return;
 
         if (res) {
-          // Verify current textarea value hasn't changed while request was in-flight
-          const activeVal = textareaRef.current ? textareaRef.current.value : value;
-          const currentTrimmed = (activeVal || '').trim();
+          const activeVal = textareaRef.current ? textareaRef.current.value : '';
+          const activeNorm = (activeVal || '').replace(/\s+$/, ' ');
 
-          if (currentTrimmed.length >= 3 && currentTrimmed === trimmed) {
-            setGhostText(res.ghost_text || '');
+          if ((activeVal || '').trim().length >= 3 && activeNorm === normKey) {
+            updateGhost(res.ghost_text || '');
             if (!res.ghost_text) {
-              // Unblock cache if empty ghost text was returned so subsequent keystrokes can retry
               lastFetchedTextRef.current = '';
             }
           } else {
-            setGhostText('');
+            updateGhost('');
+            lastFetchedTextRef.current = '';
           }
         } else {
           lastFetchedTextRef.current = '';
         }
       } catch (err) {
+        if (err?.name === 'AbortError') return;
         console.warn('Predictive text notice (using offline rules):', err.message);
-        // Unblock cache on failure so user is not permanently stuck on failure
+        updateGhost('');
         lastFetchedTextRef.current = '';
       }
     },
-    [contextType, fieldName, role, department, dimensionScores, recentTasks, itemContext, disabled, value]
+    [contextType, fieldName, role, department, dimensionScores, recentTasks, itemContext, disabled, updateGhost]
   );
 
-  // Trigger prediction on typing after 350ms debounce
+  // Clear or smoothly advance ghost text on every keystroke, then fetch after 300ms pause
   useEffect(() => {
-    if (disabled) {
-      setGhostText('');
-      return;
-    }
+    const current = value || '';
+    const prev = prevValueRef.current || '';
+    prevValueRef.current = current;
 
     if (debounceTimerRef.current) {
       clearTimeout(debounceTimerRef.current);
     }
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
 
-    const trimmed = (value || '').trim();
-
-    // Clear ghost text immediately if text is cleared or under 3 characters
-    if (trimmed.length < 3) {
-      setGhostText('');
+    if (disabled) {
+      updateGhost('');
+      lastFetchedTextRef.current = '';
       return;
     }
 
+    const trimmed = current.trim();
+    if (trimmed.length < 3) {
+      updateGhost('');
+      lastFetchedTextRef.current = '';
+      return;
+    }
+
+    // Clear stale suggestion immediately unless user typed characters matching its start
+    const curGhost = ghostTextRef.current.trim();
+    if (curGhost) {
+      let sep = ' ';
+      if (prev.endsWith(' ') || prev.endsWith('\n') || /^[,.;:]/.test(curGhost)) {
+        sep = '';
+      }
+      const projected = prev + sep + curGhost;
+      if (current.length > prev.length && current.startsWith(prev) && projected.startsWith(current)) {
+        updateGhost(projected.slice(current.length));
+      } else if (current !== prev) {
+        updateGhost('');
+      }
+    }
+
     debounceTimerRef.current = setTimeout(() => {
-      fetchPrediction(value);
-    }, 350);
+      fetchPrediction(current);
+    }, 300);
 
     return () => {
       if (debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current);
       }
     };
-  }, [value, disabled, fetchPrediction]);
+  }, [value, disabled, fetchPrediction, updateGhost]);
+
+  // Cancel pending request on unmount
+  useEffect(() => {
+    return () => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+    };
+  }, []);
 
   // Re-attempt prediction on focus if ghost text is currently empty
   const handleFocus = () => {
-    const trimmed = (textareaRef.current ? textareaRef.current.value : value || '').trim();
-    if (!ghostText && trimmed.length >= 3) {
+    const activeVal = textareaRef.current ? textareaRef.current.value : value || '';
+    const trimmed = activeVal.trim();
+    if (!ghostTextRef.current && trimmed.length >= 3) {
       lastFetchedTextRef.current = '';
-      fetchPrediction(textareaRef.current ? textareaRef.current.value : value);
+      fetchPrediction(activeVal);
     }
   };
 
@@ -165,8 +219,8 @@ export default function PredictiveTextarea({
     const nextVal = currentVal + separator + trimmedGhost;
 
     // Suppress immediate re-prediction
-    lastFetchedTextRef.current = nextVal.trim();
-    setGhostText('');
+    lastFetchedTextRef.current = nextVal.replace(/\s+$/, ' ');
+    updateGhost('');
     setJustAccepted(true);
     setTimeout(() => setJustAccepted(false), 1200);
 
@@ -179,7 +233,7 @@ export default function PredictiveTextarea({
       const pos = nextVal.length;
       textareaRef.current.setSelectionRange(pos, pos);
     }
-  }, [ghostText, value, disabled, onChange, name, id]);
+  }, [ghostText, value, disabled, onChange, name, id, updateGhost]);
 
   // Desktop keyboard interceptor (Tab / ArrowRight / Escape)
   const handleKeyDown = (e) => {
@@ -195,7 +249,7 @@ export default function PredictiveTextarea({
         acceptGhostText();
       }
     } else if (e.key === 'Escape') {
-      setGhostText('');
+      updateGhost('');
     }
   };
 

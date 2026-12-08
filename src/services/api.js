@@ -526,10 +526,11 @@ export const api = {
 
   // AI Services & Predictive Text Autocomplete
   ai: {
-    predictText: (payload) =>
+    predictText: (payload, signal) =>
       request('/ai/predictive-text', {
         method: 'POST',
         body: JSON.stringify(payload),
+        ...(signal ? { signal } : {}),
       }),
   },
 

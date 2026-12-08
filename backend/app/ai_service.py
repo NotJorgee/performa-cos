@@ -12,9 +12,9 @@ logger = logging.getLogger("ai_service")
 
 # Candidate models ranked by speed, quota efficiency, and availability
 CANDIDATE_MODELS = [
-    "gemini-3.1-flash-lite",
     "gemini-flash-lite-latest",
     "gemini-3.1-flash-lite-preview",
+    "gemini-3.1-flash-lite",
 ]
 
 
@@ -513,11 +513,52 @@ def generate_fallback_prediction(
         
         # Check scores context if provided
         scores = dimension_scores or {}
-        initiative_score = scores.get("initiative", 6)
         attendance_score = scores.get("attendance", 6)
+        has_negative_cue = any(
+            w in text_lower
+            for w in (
+                "not ",
+                "never",
+                "lazy",
+                "poor",
+                "slow",
+                "lack",
+                "late",
+                "absent",
+                "fail",
+                "weak",
+                "needs improvement",
+                "inconsistent",
+                "uncooperative",
+                "missed",
+                "delay",
+            )
+        )
+        has_condition_cue = any(
+            w in text_lower
+            for w in ("condition", "however", "provided", "subject to", "must improve", "needs to")
+        )
 
         if len(text_lower) < 3:
             ghost = ""
+        elif has_negative_cue:
+            if text_lower.endswith("not") or text_lower.endswith("never"):
+                ghost = " consistently meeting assigned deadlines and departmental quality standards."
+            elif text_lower.endswith("in") or text_lower.endswith("on"):
+                ghost = " fulfilling scheduled deliverables and requires closer supervisory monitoring."
+            elif text_lower.endswith("to"):
+                ghost = " correct recurring workflow delays and follow institutional service standards."
+            elif text_lower.endswith("and"):
+                ghost = " requires documented corrective action to meet expected performance benchmarks."
+            else:
+                ghost = " and requires closer supervisory follow-up to meet departmental targets."
+        elif has_condition_cue:
+            if text_lower.endswith("to"):
+                ghost = " consistently submit verified accomplishment logs on schedule next cycle."
+            elif text_lower.endswith("and"):
+                ghost = " maintain strict compliance with attendance and deliverable cutoffs."
+            else:
+                ghost = " contingent upon timely submission of daily outputs and punctuality improvement."
         elif "initiative" in text_lower or text_lower.endswith("initiative in"):
             ghost = " proactively solving departmental challenges and supporting team goals."
         elif "dependability" in text_lower or text_lower.endswith("dependable in"):
@@ -530,17 +571,43 @@ def generate_fallback_prediction(
         elif text_lower.endswith("and"):
             ghost = " maintaining positive professional collaboration across all assignments."
         elif text_lower.endswith("in"):
-            ghost = " delivering high-quality task outputs within required turn-around windows."
+            ghost = " delivering high-quality task outputs within required turnaround windows."
         elif text_lower.endswith("to"):
             ghost = " uphold institutional operational excellence and departmental support."
         else:
-            ghost = " with high dependability and adherence to institutional standards."
+            ghost = " with reliable task execution and consistent adherence to office standards."
 
     return {
         "ghost_text": ghost,
         "suggestion_chips": chips[:3],
         "source": "deterministic_rules",
     }
+
+
+def _strip_typed_overlap(current_text: str, raw_ghost: str) -> str:
+    """Remove echoed typed prefix or trailing word overlap from model completions."""
+    ghost = (raw_ghost or "").strip()
+    if not ghost:
+        return ""
+
+    cur_trimmed = (current_text or "").strip()
+    if cur_trimmed:
+        if ghost.lower().startswith(cur_trimmed.lower()):
+            ghost = ghost[len(cur_trimmed) :].lstrip(" ,")
+        else:
+            cur_words = cur_trimmed.split()
+            ghost_words = ghost.split()
+            max_k = min(4, len(cur_words), len(ghost_words))
+            for k in range(max_k, 0, -1):
+                if [w.lower() for w in cur_words[-k:]] == [w.lower() for w in ghost_words[:k]]:
+                    ghost = " ".join(ghost_words[k:]).strip()
+                    break
+
+    if not ghost:
+        return ""
+    if current_text.endswith((" ", "\n")) or ghost[0] in ",.;:":
+        return ghost
+    return " " + ghost
 
 
 def generate_predictive_completion(
@@ -598,7 +665,7 @@ def generate_predictive_completion(
 
     prompt = f"""
 You are an AI inline predictive text engine for Eastern Visayas State University (EVSU).
-Predict the immediate inline continuation for the user's current sentence.
+Predict ONLY the immediate continuation words that follow AFTER the user's current text.
 
 Context: {ctx_desc}
 Field Name: {field_name}
@@ -612,16 +679,14 @@ Current Text Typed By User:
 "{current_text}"
 
 Rules:
-1. "ghost_text": Predict ONLY the immediate next 6 to 12 words that naturally complete the current sentence or thought.
-   - Maintain a formal, objective Philippine Civil Service / State University tone.
+1. "ghost_text": Predict ONLY the immediate next 5 to 10 words that naturally continue the exact ending of Current Text.
+   - Maintain a formal, objective Philippine Civil Service / State University tone that matches the sentiment of Current Text (positive, conditional, or negative/constructive).
    - Strictly honor the specific context:
      * For Overtime / Overtime Review: Focus on the specific stated deliverables (e.g. testing, laboratory setups, student support), evening or weekend duty tasks, campus night safety, and checkout protocols. NEVER suggest absence, leave of absence, or medical phrases.
      * For Leave / Leave Review: Focus on absence handover, coverage arrangements, medical consultation, and return to duty.
      * For Official Business: Focus on off-campus university representation, seminars, conferences, and travel documentation.
      * For DAR: Align with the employee's specific role (instructional tasks, IT laboratory maintenance, clerical filing, utility work).
-   - If Specific Request / Case Details are provided, anchor your continuation directly to those details.
-   - Do NOT repeat words already typed in the current text.
-   - If the current text does not end in a space, start ghost_text with a single space.
+   - NEVER repeat or echo any words from Current Text inside "ghost_text". Start directly with the continuation word (or punctuation).
 
 Return strictly valid JSON:
 {{
@@ -633,13 +698,13 @@ Return strictly valid JSON:
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
         "generationConfig": {
             "response_mime_type": "application/json",
-            "temperature": 0.2,
+            "temperature": 0.25,
             "max_output_tokens": 60,
         },
     }
 
     req_data = json.dumps(payload).encode("utf-8")
-    for model_name in CANDIDATE_MODELS:
+    for idx, model_name in enumerate(CANDIDATE_MODELS):
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
         req = urllib.request.Request(
             url,
@@ -648,20 +713,19 @@ Return strictly valid JSON:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=3.5) as resp:
+            timeout_sec = 2.5 if idx == 0 else 3.0
+            with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
                 text_part = data["candidates"][0]["content"]["parts"][0]["text"]
                 parsed = json.loads(text_part.strip())
-                ghost = parsed.get("ghost_text", "").strip()
-                if ghost and not current_text.endswith(" ") and not ghost.startswith(" "):
-                    ghost = " " + ghost
+                ghost = _strip_typed_overlap(current_text, parsed.get("ghost_text", ""))
                 chips = parsed.get("suggestion_chips", [])
                 if not isinstance(chips, list) or len(chips) == 0:
                     chips = fallback["suggestion_chips"]
                 return {
                     "ghost_text": ghost or fallback["ghost_text"],
                     "suggestion_chips": [str(c).strip() for c in chips[:3]],
-                    "source": model_name,
+                    "source": model_name if ghost else "deterministic_rules",
                 }
         except Exception as e:
             logger.debug(f"Predictive text call failed for model {model_name}: {e}")
