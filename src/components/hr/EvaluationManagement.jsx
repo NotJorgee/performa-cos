@@ -121,6 +121,7 @@ export default function EvaluationManagement({
         let deptHeadEndorsement = 'Awaiting Intent';
         let rejectionCategory = '';
         let rejectionJustification = '';
+        let rejectionDocumentUrl = ev?.fast_track_document_url || null;
 
         if (u.is_archived) {
           routingStatus = 'Offboarded / Archived';
@@ -246,6 +247,7 @@ export default function EvaluationManagement({
           deptHeadEndorsement,
           rejectionCategory,
           rejectionJustification,
+          rejectionDocumentUrl,
           finalContractRemarks: r?.mar_narrative || '',
           evaluationScores: {
             supervisor: supervisorScore,
@@ -1320,6 +1322,36 @@ export default function EvaluationManagement({
                     "{mediateEmp.rejectionJustification || 'Substantive performance deficiency reported by Department Head.'}"
                   </p>
                 </div>
+
+                {mediateEmp.rejectionDocumentUrl && (
+                  <div style={{ marginTop: '10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', background: '#fff', padding: '8px 12px', borderRadius: '6px', border: '1px solid #fecaca' }}>
+                    <span style={{ fontSize: '12.5px', color: 'var(--ink-700)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                      <FileText size={14} color="var(--red-600)" />
+                      <span>Supporting Supervisory Memo / Documentation attached</span>
+                    </span>
+                    <a
+                      href={mediateEmp.rejectionDocumentUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn btn-sm"
+                      style={{
+                        background: '#fff',
+                        color: 'var(--red-600)',
+                        border: '1px solid #fca5a5',
+                        fontWeight: 700,
+                        fontSize: '12px',
+                        padding: '4px 10px',
+                        textDecoration: 'none',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '5px',
+                      }}
+                    >
+                      <FileText size={13} />
+                      View Document
+                    </a>
+                  </div>
+                )}
               </div>
 
               {/* Mediation Actions Section */}
@@ -1756,6 +1788,27 @@ export default function EvaluationManagement({
                       finalizeEmp.evaluationScores?.supervisorRemarks ||
                       'No qualitative remarks provided.'}"
                   </p>
+                  {finalizeEmp.rejectionDocumentUrl && (
+                    <div style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px solid var(--line)' }}>
+                      <a
+                        href={finalizeEmp.rejectionDocumentUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          color: 'var(--brand-700)',
+                          textDecoration: 'none',
+                        }}
+                      >
+                        <FileText size={13} />
+                        View Supporting Supervisory Memo
+                      </a>
+                    </div>
+                  )}
                 </div>
               </div>
 

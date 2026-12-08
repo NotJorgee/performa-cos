@@ -248,6 +248,9 @@ class EvaluationRecordOut(BaseModel):
     rating_label: Optional[str] = None
     status: str
     is_fast_track_rejected: bool = False
+    fast_track_category: Optional[str] = None
+    fast_track_justification: Optional[str] = None
+    fast_track_document_url: Optional[str] = None
     qualitative_strengths: Optional[str] = None
     qualitative_recommendations: Optional[str] = None
     dimension_scores: Optional[Any] = None
