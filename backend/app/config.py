@@ -7,10 +7,10 @@ from typing import List, Union
 
 class Settings(BaseSettings):
     APP_NAME: str = "PerformaCOS Backend API"
-    APP_VERSION: str = "1.3.4"
-    MOBILE_LATEST_VERSION: str = "1.3.4"
-    MOBILE_LATEST_BUILD: int = 18
-    MOBILE_RELEASE_NOTES: str = "Adds escalating 7-day and daily final-countdown high-priority contract renewal alerts."
+    APP_VERSION: str = "1.3.5"
+    MOBILE_LATEST_VERSION: str = "1.3.5"
+    MOBILE_LATEST_BUILD: int = 19
+    MOBILE_RELEASE_NOTES: str = "Improves AI ghost-text autocomplete responsiveness and clears stale predictions as you type."
     MOBILE_APK_URL: str = ""
     DEBUG: bool = True
     SQL_ECHO: bool = False
