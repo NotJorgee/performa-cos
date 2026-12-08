@@ -279,22 +279,22 @@ export default function Login({
                 <div>
                   <h4>1. Acceptance of Terms</h4>
                   <p>
-                    By accessing or using the PerformaCOS Performance Management System, you agree to comply with all operational guidelines, attendance policies, and institutional standards established by Eastern Visayas State University (EVSU) - Ormoc Campus and the Human Resource Management and Development Office (HRMDO).
+                    By accessing or using the PerformaCOS Web Portal or Android Companion App (v1.3.5), you agree to comply with all operational guidelines, attendance policies, and institutional standards established by Eastern Visayas State University (EVSU) - Ormoc Campus and the Human Resource Management and Development Office (HRMDO).
                   </p>
 
                   <h4>2. Authorized Account Access</h4>
                   <p>
-                    Access is restricted strictly to active Contract of Service (COS) personnel, Department Heads / Immediate Supervisors, and authorized Human Resource personnel. Sharing account credentials, accessing accounts without authorization, or misrepresenting personnel identity is strictly prohibited and audited via system security logs.
+                    Access is restricted strictly to invited Contract of Service (COS) personnel, Department Heads / Immediate Supervisors, and authorized Human Resource personnel. Sharing credentials, falsifying registration details, or accessing accounts without authorization is strictly prohibited and recorded in system security audit logs.
                   </p>
 
-                  <h4>3. Attendance Verification & Daily Accomplishment Reporting (DAR)</h4>
+                  <h4>3. Campus Presence Verification &amp; Daily Accomplishment Reporting (DAR)</h4>
                   <p>
-                    All attendance clock-in/clock-out logs and Daily Accomplishment Reports (DAR) submitted through PerformaCOS must reflect authentic, verifiable official duty. Attendance logging is validated against the authorized campus geofence perimeter, and task accomplishments require camera-captured photographic verification. Falsification of attendance or accomplishment records constitutes serious misconduct under Civil Service Commission (CSC) guidelines and university disciplinary policies.
+                    Attendance relies on geofence-verified Campus Presence monitoring across authorized EVSU sites (supporting Administrative and Maintenance shift schedules, automatic daily cutoffs, Overtime/Weekend/Holiday duty confirmation, and filed Leave or Official Business requests). Daily Accomplishment Reports (DAR) and Monthly Accomplishment Reports (MAR) submitted through PerformaCOS—including optional watermarked photo evidence and AI-assisted drafting—must reflect authentic, verifiable official work. Falsification of presence, geolocation, or accomplishment records constitutes serious misconduct under Civil Service Commission (CSC) rules and university policy.
                   </p>
 
-                  <h4>4. Performance Evaluation and Contract Renewal</h4>
+                  <h4>4. Performance Evaluation, Mediation &amp; Contract Renewal</h4>
                   <p>
-                    Performance evaluations, supervisory rubric scores, accomplishment dossiers, and contract renewal recommendations processed via this portal constitute official university administrative records. Evaluation ratings directly inform contract renewal qualification and institutional endorsement.
+                    COS renewal intent declarations (Renew or Decline), 100% Immediate Supervisor Section V rubric evaluations (Recommended for Renewal, Recommended with Conditions, Not Recommended, or Fast-Track Non-Renewal with supporting documentation), HR Administrative Mediation resolutions (Offboarding, Intervention Transfer, or Overrule &amp; Authorize Evaluation), and finalized contract dispositions processed through this system constitute official university records.
                   </p>
                 </div>
               )}
@@ -303,19 +303,19 @@ export default function Login({
                 <div>
                   <h4>Republic Act No. 10173 (Data Privacy Act of 2012)</h4>
                   <p>
-                    Eastern Visayas State University - Ormoc Campus is committed to safeguarding personal data in accordance with Republic Act No. 10173 (Data Privacy Act of 2012) and National Privacy Commission (NPC) regulations.
+                    Eastern Visayas State University - Ormoc Campus is committed to protecting personal data in accordance with Republic Act No. 10173 (Data Privacy Act of 2012) and National Privacy Commission (NPC) regulations.
                   </p>
 
-                  <h4>Data Collected</h4>
+                  <h4>Data Collected &amp; RA 10173 Privacy Guard</h4>
                   <ul>
-                    <li><strong>Personnel Identity:</strong> Full name, institutional email address, assigned department, employee identification number, and system role.</li>
-                    <li><strong>Attendance & Geolocation:</strong> High-precision device GPS coordinates and server timestamps captured strictly at the moment of clock-in and clock-out to verify physical presence within the campus geofence perimeter. Background location tracking is never conducted.</li>
-                    <li><strong>Accomplishment & Task Proof:</strong> Daily accomplishment descriptions, task categories, completion timestamps, and live camera-captured verification photos submitted with daily accomplishment reports.</li>
+                    <li><strong>Personnel Identity &amp; Credentials:</strong> Full name, institutional email address, assigned/overseeing department(s), generated EVSU employee ID, contract term dates, job title, shift assignment, and device session tokens.</li>
+                    <li><strong>Campus Presence &amp; Strict On-Campus Geolocation:</strong> GPS coordinates are checked against authorized EVSU campus geofence boundaries via foreground browser checks or the Android companion app&apos;s campus presence service. Under the <strong>RA 10173 Privacy Guard</strong>, live coordinates are retained <em>only while detected inside an active campus perimeter</em> and are automatically cleared the moment you exit campus or pass the daily cutoff. Off-campus GPS coordinates are <strong>never stored or plotted</strong> on live presence maps.</li>
+                    <li><strong>Accomplishments, Requests &amp; Evaluation Records:</strong> DAR/MAR entries, optional GPS/timestamp-watermarked task photos, Leave/OB filings, fast-track supporting memos stored in private encrypted storage buckets, supervisor rubric scores, and HR mediation/renewal dispositions.</li>
                   </ul>
 
-                  <h4>Purpose of Processing & Security</h4>
+                  <h4>AI Processing, Purpose &amp; Data Security</h4>
                   <p>
-                    Collected information is processed exclusively for official Civil Service Form 48 Daily Time Record (DTR) compilation, semi-monthly payroll packet aggregation, supervisory DAR verification, and Contract of Service performance evaluation and contract renewal workflows. Records are secured using PostgreSQL Row Level Security (RLS) policies, encrypted HTTPS communication, and role-based access restrictions. Personal data is never shared with unauthorized external entities.
+                    Collected data is used solely for Civil Service Form 48 Daily Time Record (DTR) generation, semi-monthly payroll verification, DAR/MAR oversight, automated contract expiration alerts, and COS evaluation/renewal administration. Inline predictive ghost-text and qualitative DAR synthesis may transmit relevant task/evaluation text snippets to Gemini AI solely to assist authorized staff—never for public model training. All records are protected via encrypted HTTPS, JWT authentication, PostgreSQL Row Level Security (RLS), private signed-URL storage buckets, and role-based access control.
                   </p>
                 </div>
               )}
@@ -323,17 +323,17 @@ export default function Login({
               {activeLegalModal === 'about' && (
                 <div>
                   <p>
-                    <strong>PerformaCOS</strong> is the official Performance Management and Contract Renewal Evaluation System engineered specifically for Contract of Service (COS) personnel at Eastern Visayas State University (EVSU) - Ormoc Campus.
+                    <strong>PerformaCOS (v1.3.5)</strong> is the official Web Portal &amp; Android Companion Performance Management, Autonomous Campus Presence, and Contract Renewal System built for Contract of Service (COS) personnel at Eastern Visayas State University (EVSU) - Ormoc Campus.
                   </p>
                   <h4>Core Capabilities</h4>
                   <ul>
-                    <li><strong>Geofenced Campus Attendance:</strong> Tamper-resistant attendance clock-in and clock-out validated against the EVSU Ormoc Campus geofence perimeter, automatically compiling Civil Service Form 48 Daily Time Records (DTR).</li>
-                    <li><strong>Daily Accomplishment Reports (DAR):</strong> Photo-verified daily task tracking with streamlined Department Head review, verification statuses, and monthly accomplishment archiving.</li>
-                    <li><strong>Objective Performance Evaluation:</strong> Standardized quantitative evaluation scoring by immediate supervisors, performance category analytics, and objective contract renewal recommendations.</li>
-                    <li><strong>HRMDO Payroll & Compliance Packets:</strong> Automated semi-monthly DTR aggregation, departmental attendance rosters, audit-ready compliance reporting, and native Excel data exports.</li>
+                    <li><strong>Autonomous Geofenced Campus Presence:</strong> Multi-site EVSU Ormoc geofence monitoring (Administrative &amp; Maintenance shifts), automatic daily cutoff &amp; RA 10173 off-campus coordinate wiping, Overtime and Weekend/Holiday duty confirmation, Leave/OB approvals, and live on-campus Leaflet presence maps.</li>
+                    <li><strong>AI-Assisted DAR &amp; MAR Workflows:</strong> Daily and monthly accomplishment reporting with optional watermarked photo proof, real-time inline AI predictive ghost-text, and automated Gemini DAR synthesis for supervisors.</li>
+                    <li><strong>End-to-End Renewal, Evaluation &amp; HR Mediation:</strong> COS renewal intent workflows (Yes/No), Immediate Supervisor Section V rubric evaluations with fast-track memo uploads, HR Administrative Mediation (Offboarding, Intervention Transfer, or Overrule &amp; Authorize Evaluation), and escalating 30/14/7/daily contract reminders.</li>
+                    <li><strong>HRMDO Compliance &amp; Official 2026 Exports:</strong> Civil Service Form 48 DTR compilation, department attendance rosters, Excel spreadsheets, and official 2026 EVSU Ormoc header/footer PDF exports.</li>
                   </ul>
                   <p style={{ marginTop: '14px', fontSize: '0.85em', color: '#64748b' }}>
-                    PerformaCOS Production System &bull; Eastern Visayas State University - Ormoc Campus &bull; &copy; 2026.
+                    PerformaCOS v1.3.5 (Web &amp; Android Companion) &bull; Eastern Visayas State University - Ormoc Campus &bull; &copy; 2026.
                   </p>
                 </div>
               )}
