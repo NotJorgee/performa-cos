@@ -1666,7 +1666,22 @@ export default function ExecutiveAnalytics({
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              {outstandingEmployees.map((emp) => (
+              {outstandingEmployees.length === 0 ? (
+                <div
+                  style={{
+                    padding: '22px 16px',
+                    borderRadius: '10px',
+                    background: '#f8fafc',
+                    border: '1px dashed var(--line)',
+                    textAlign: 'center',
+                    color: 'var(--ink-500)',
+                    fontSize: '13px',
+                  }}
+                >
+                  No completed evaluations recorded for {currentMonthName} {selectedYear} yet.
+                </div>
+              ) : (
+                outstandingEmployees.map((emp) => (
                 <div
                   key={emp.id}
                   style={{
@@ -1716,7 +1731,8 @@ export default function ExecutiveAnalytics({
                     "{emp.highlight}"
                   </p>
                 </div>
-              ))}
+              ))
+              )}
             </div>
 
             <div style={{ marginTop: '14px', textAlign: 'right' }}>

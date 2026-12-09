@@ -883,22 +883,23 @@ def get_executive_analytics(
         for user in db_cos_employees:
             d_info = user_dars_map.get(user.id, {"verified": 0, "total": 0})
             user_eval = emp_month_evals.get(user.id)
-            if user_eval:
-                score = round(user_eval.final_score, 1)
-                rating_label = user_eval.rating_label or (
-                    "Outstanding" if score >= 90
-                    else "Very Satisfactory" if score >= 70
-                    else "Satisfactory" if score >= 50
-                    else "Needs Improvement" if score >= 30
-                    else "Unsatisfactory"
-                )
-                retention_status = "Recommended for Renewal" if score >= 50 else "Performance Review Required"
-                highlight = user_eval.qualitative_strengths or f"Evaluated with verified score of {score} across institutional triad criteria."
-            else:
-                score = None
-                rating_label = "Awaiting Evaluation"
-                retention_status = "In-Progress Contract Term"
-                highlight = f"Active institutional contributor with {d_info['total']} daily accomplishment task logs submitted for campus operations."
+            if not user_eval or user_eval.final_score is None:
+                continue
+
+            score = round(user_eval.final_score, 1)
+            rating_label = user_eval.rating_label or (
+                "Outstanding" if score >= 90
+                else "Very Satisfactory" if score >= 70
+                else "Satisfactory" if score >= 50
+                else "Needs Improvement" if score >= 30
+                else "Unsatisfactory"
+            )
+            retention_status = "Recommended for Renewal" if score >= 50 else "Performance Review Required"
+            highlight = (
+                user_eval.qualitative_strengths
+                or user_eval.qualitative_recommendations
+                or f"Evaluated with verified score of {score} across institutional performance criteria."
+            )
 
             month_outstanding.append({
                 "id": user.id,
@@ -912,6 +913,8 @@ def get_executive_analytics(
                 "retentionStatus": retention_status,
                 "highlight": highlight,
             })
+
+        month_outstanding.sort(key=lambda e: (e["score"], e["darsVerified"]), reverse=True)
 
         total_evaluated = len(month_evals)
         c_out, c_vsat, c_sat, c_nimp, c_uns = 0, 0, 0, 0, 0
