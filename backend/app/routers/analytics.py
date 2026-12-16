@@ -443,7 +443,7 @@ def get_employee_ai_summary(
         "daysUntilExpiration": days_until_exp,
         "latestScore": latest_score,
         "previousScore": prev_score,
-        "totalContracts": emp.total_contracts or 1,
+        "totalContracts": emp.total_contracts or 0,
         "monthlyAccomplishments": display_accomplishments,
         "rawAccomplishments": accomplishments,
         "executiveNarrative": executive_narrative,

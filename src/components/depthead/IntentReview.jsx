@@ -145,7 +145,7 @@ export default function IntentReview({
             const totalDarEntries = aiDossier?.totalDarEntries ?? 0;
             const latestScore = aiDossier?.latestScore ?? null;
             const previousScore = aiDossier?.previousScore ?? null;
-            const totalContracts = aiDossier?.totalContracts ?? (u.total_contracts || 1);
+            const totalContracts = aiDossier?.totalContracts ?? (u.total_contracts ?? 0);
 
             const achievements = aiDossier?.monthlyAccomplishments && aiDossier.monthlyAccomplishments.length > 0
               ? aiDossier.monthlyAccomplishments
@@ -741,32 +741,45 @@ export default function IntentReview({
                     </div>
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <span className="badge badge-dept" style={{ fontSize: '11.5px', fontWeight: 600 }}>
-                        {candidate.totalContracts || 1} {(candidate.totalContracts || 1) === 1 ? 'Cycle Completed' : 'Cycles Completed'}
-                      </span>
+                      {(() => {
+                        const completedCycles =
+                          candidate.latestScore == null && candidate.previousScore == null
+                            ? Math.max(0, (candidate.totalContracts || 0) - 1)
+                            : candidate.totalContracts || 0;
+                        return (
+                          <span className="badge badge-dept" style={{ fontSize: '11.5px', fontWeight: 600 }}>
+                            {completedCycles} {completedCycles === 1 ? 'Cycle Completed' : 'Cycles Completed'}
+                          </span>
+                        );
+                      })()}
                     </div>
                   </div>
 
-                  {/* Inline AI Note (Separate AI Panel Removed — AI drafts per-criterion Comments inside Evaluation Form) */}
+                  {/* Compact DAR / AI Readiness Bar */}
                   <div
                     style={{
                       marginBottom: '18px',
-                      padding: '12px 14px',
+                      padding: '10px 14px',
                       background: '#f8f5ff',
                       border: '1px solid #e9d5ff',
                       borderRadius: '8px',
                       display: 'flex',
                       alignItems: 'center',
-                      gap: '10px',
+                      gap: '8px',
                       fontSize: '12.5px',
                       color: '#4c1d95',
                     }}
                   >
-                    <Sparkles size={16} color="#6d28d9" style={{ flexShrink: 0 }} />
-                    <div>
-                      <b>{candidate.totalDarEntries} compiled DAR task(s)</b> ready for evaluation. Clicking{' '}
-                      <b>{candidate.isHrOverruled ? 'Proceed to Evaluation' : 'Approve & Evaluate'}</b> opens the official EVSU rating form with editable 6-month AI summaries drafted directly inside each criterion&apos;s <b>Comments:</b> box.
-                    </div>
+                    <Sparkles size={15} color="#6d28d9" style={{ flexShrink: 0 }} />
+                    <span>
+                      {candidate.totalDarEntries > 0 ? (
+                        <>
+                          <b>{candidate.totalDarEntries} DAR {candidate.totalDarEntries === 1 ? 'task' : 'tasks'}</b> logged — AI criterion summaries ready.
+                        </>
+                      ) : (
+                        'No DAR tasks logged yet for this period.'
+                      )}
+                    </span>
                   </div>
 
                   {/* Actions Footer */}
