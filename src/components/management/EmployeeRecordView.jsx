@@ -1364,6 +1364,7 @@ export default function EmployeeRecordView({
               strengths: r.qualitative_strengths || 'Performance targets completed.',
               recommendation: r.qualitative_recommendations || 'Recommended for Renewal',
               dimensionScores: r.dimension_scores || null,
+              dimensionComments: r.dimension_comments || {},
               supervisorId: r.supervisor_id || null,
               supervisorName: r.supervisor_name || null,
             }));
@@ -1458,6 +1459,7 @@ export default function EmployeeRecordView({
         weight: '100% Institutional Weight',
         role: 'depthead',
         scores: generateCriteriaScores(85),
+        comments: {},
         strengths: '',
         recommendation: 'Recommended for Renewal',
       };
@@ -1476,6 +1478,7 @@ export default function EmployeeRecordView({
       weight: '100% Institutional Weight',
       role: 'depthead',
       scores: viewingEvalCycle.dimensionScores || generateCriteriaScores(scoreVal || 85),
+      comments: viewingEvalCycle.dimensionComments || {},
       strengths: viewingEvalCycle.strengths || 'Fulfills duties with consistent diligence and reliable university service.',
       recommendation: viewingEvalCycle.recommendation || 'Recommended for Renewal',
     };
@@ -1516,6 +1519,7 @@ export default function EmployeeRecordView({
         supervisorName,
         qualitativeStrengths: targetCycle.strengths || currentEval.strengths,
         qualitativeRecommendations: targetCycle.recommendation || currentEval.recommendation,
+        dimensionComments: targetCycle.dimensionComments || currentEval.comments || {},
       });
       setToastType('success');
       setToastMsg(`Successfully generated and downloaded PDF: ${savedFilename}`);
@@ -1549,9 +1553,10 @@ export default function EmployeeRecordView({
       evaluatorPosition: 'Department Head',
       evaluationDate: targetCycle.evaluationDate || 'Dec 18, 2026',
       scores: targetCycle.dimensionScores || generateCriteriaScores(scoreVal || 85),
+      comments: targetCycle.dimensionComments || currentEval.comments || {},
       strengths: targetCycle.strengths || currentEval.strengths,
       recommendation: targetCycle.recommendation || currentEval.recommendation,
-      rawScore: Math.round((scoreVal / 100) * 60),
+      rawScore: Math.round((scoreVal / 100) * ((activeTemplate?.criteria?.length || 6) * 10)),
       scaledScore: scoreVal,
     };
 
@@ -1564,6 +1569,7 @@ export default function EmployeeRecordView({
       evaluatorName: supervisorName,
       evaluatorPosition: 'Department Head',
       scores: singleSheet.scores,
+      comments: singleSheet.comments,
       strengths: singleSheet.strengths,
       recommendation: singleSheet.recommendation,
       rawScore: singleSheet.rawScore,
@@ -1785,6 +1791,8 @@ export default function EmployeeRecordView({
 
               initialScores={currentEval.scores}
 
+              initialComments={currentEval.comments || {}}
+
               initialStrengths={currentEval.strengths}
 
               initialRecommendation={currentEval.recommendation}
@@ -1795,19 +1803,9 @@ export default function EmployeeRecordView({
 
 
 
-          {/* RIGHT PANEL: AI Accomplishment Summary & Weight Calculation (Clearance card removed) */}
+          {/* RIGHT PANEL: Immediate Supervisor Appraisal Summary (Separate AI Panel Removed) */}
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-
-            {/* 5-Dimension Institutional AI Performance Dossier for Auditing */}
-            <div style={{ marginBottom: '6px' }}>
-              <AiPerformanceAnalysis
-                aiSummary={effectiveAiSummary}
-                totalDarEntries={effectiveAiSummary.productivitySummary?.totalTasks ?? 5}
-                employeeName={employee.fullName}
-                scrollable={false}
-              />
-            </div>
 
             {/* Immediate Supervisor Appraisal Summary Card */}
             <div className="card">
@@ -1885,6 +1883,8 @@ export default function EmployeeRecordView({
             generateCriteriaScores(viewingEvalCycle?.supervisorScore || employee?.latestScore || 85)
 
           }
+
+          comments={officialSheetData?.comments || {}}
 
           strengths={officialSheetData?.strengths || ''}
 
@@ -2943,6 +2943,8 @@ export default function EmployeeRecordView({
           generateCriteriaScores(viewingEvalCycle?.supervisorScore || employee?.latestScore || 85)
 
         }
+
+        comments={officialSheetData?.comments || {}}
 
         strengths={officialSheetData?.strengths || ''}
 

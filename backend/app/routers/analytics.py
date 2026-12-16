@@ -4,6 +4,7 @@ routers/analytics.py — Real-time institutional metrics & dashboard analytics f
 import datetime
 from typing import Optional, List, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from sqlalchemy import func, desc, extract, or_
 
@@ -380,10 +381,10 @@ def get_employee_ai_summary(
         work_trends.append(
             f"Consistent daily output averaging {daily_avg} task(s) per active reporting day."
         )
-        verified_count = sum(1 for d in dars if d.is_geofence_verified or d.status == "Submitted")
-        ver_pct = round((verified_count / max(1, len(dars))) * 100)
+        submitted_count = sum(1 for d in dars if d.status == "Submitted")
+        ver_pct = round((submitted_count / max(1, len(dars))) * 100)
         work_trends.append(
-            f"{ver_pct}% of daily reports verified on-campus via GPS geotagging."
+            f"{ver_pct}% of daily reports submitted on schedule under same-day PHT date locking."
         )
     else:
         work_trends.append("Awaiting daily accomplishment report submissions for current contract period.")
@@ -451,6 +452,7 @@ def get_employee_ai_summary(
         "aiSource": ai_source,
         "aiGeneratedAt": ai_generated_at,
         "isAiSynthesized": bool(cached_ai),
+        "criterionComments": (cached_ai.get("criterion_comments") if isinstance(cached_ai, dict) else None) or {},
         "workTrends": display_work_trends,
         "frequentActivities": frequent_activities,
         "productivitySummary": {
@@ -458,9 +460,159 @@ def get_employee_ai_summary(
             "dailyAverage": f"{daily_avg} tasks/day",
             "completionRate": "100%",
             "reliabilityIndex": "High Reliability" if att_stats["punctuality_rate"] >= 85 else "Moderate Reliability",
-            "qualityAssessment": "Tasks documented with live photo evidence and geotag confirmation.",
+            "qualityAssessment": "Tasks documented with daily photo evidence under same-day PHT date-locked reporting.",
         },
         "attendanceStats": att_stats,
+    }
+
+
+class CriterionCommentsRequest(BaseModel):
+    criterion_id: Optional[str] = None
+    force_refresh: bool = False
+
+
+@router.post("/employee/{employee_id}/criterion-comments")
+def generate_employee_criterion_comments(
+    employee_id: int,
+    payload: Optional[CriterionCommentsRequest] = None,
+    db: Session = Depends(get_db),
+    current_user: models.UserAccount = Depends(get_current_user),
+):
+    """
+    Drafts per-criterion 'Comments:' inside the official EVSU evaluation form
+    from 6 months of compiled DARs and attendance records, aligned to the active
+    EvaluationTemplate (including custom HR-edited criteria).
+    Caches results on the latest RenewalApplication.ai_synthesis['criterion_comments'].
+    """
+    if current_user.role not in ["Department Head", "HR Personnel"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only Department Heads or HR Personnel can generate evaluation criterion comments.",
+        )
+
+    enforce_rate_limit(
+        bucket="ai_criterion_comments",
+        key=str(current_user.id),
+        max_requests=20,
+        window_seconds=60.0,
+        detail="AI comment generation rate limit reached. Please wait a minute before retrying.",
+    )
+
+    emp = db.query(models.UserAccount).filter(models.UserAccount.id == employee_id).first()
+    if not emp:
+        raise HTTPException(status_code=404, detail="Employee not found.")
+
+    if current_user.role == "Department Head":
+        overseeing_ids = get_overseeing_department_ids(current_user, db)
+        if emp.department_id not in overseeing_ids:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Department Heads can only generate comments for personnel within their assigned departments.",
+            )
+
+    req = payload or CriterionCommentsRequest()
+
+    # Load active EvaluationTemplate criteria (or fallback to standard EVSU criteria)
+    from .templates import DEFAULT_EVSU_CRITERIA
+
+    active_tpl = (
+        db.query(models.EvaluationTemplate)
+        .filter(models.EvaluationTemplate.is_active == True)
+        .order_by(desc(models.EvaluationTemplate.id))
+        .first()
+    )
+    criteria = (
+        active_tpl.criteria
+        if (active_tpl and isinstance(active_tpl.criteria, list) and len(active_tpl.criteria) > 0)
+        else DEFAULT_EVSU_CRITERIA
+    )
+    criteria_ids = [str(c.get("id")) for c in criteria if isinstance(c, dict) and c.get("id")]
+
+    latest_renewal = (
+        db.query(models.RenewalApplication)
+        .filter(models.RenewalApplication.employee_id == employee_id)
+        .order_by(models.RenewalApplication.id.desc())
+        .first()
+    )
+    existing_synthesis = (
+        dict(latest_renewal.ai_synthesis)
+        if (latest_renewal and isinstance(latest_renewal.ai_synthesis, dict))
+        else {}
+    )
+    existing_cached_comments = (
+        dict(existing_synthesis.get("criterion_comments"))
+        if isinstance(existing_synthesis.get("criterion_comments"), dict)
+        else {}
+    )
+
+    # Serve cache when not forcing refresh, not targeting one criterion, and every active criterion is cached
+    if (
+        not req.force_refresh
+        and not req.criterion_id
+        and existing_cached_comments
+        and all(cid in existing_cached_comments for cid in criteria_ids)
+    ):
+        return {
+            "employee_id": employee_id,
+            "criteria_comments": {cid: existing_cached_comments[cid] for cid in criteria_ids},
+            "digest_meta": existing_synthesis.get("criterion_digest_meta") or {},
+            "cached": True,
+            "generated_at": existing_synthesis.get("criterion_comments_generated_at"),
+        }
+
+    # Build 6-month month-by-month DAR digest + attendance stats
+    dars = (
+        db.query(models.DailyAccomplishmentReport)
+        .filter(models.DailyAccomplishmentReport.user_id == employee_id)
+        .order_by(models.DailyAccomplishmentReport.log_date.desc())
+        .all()
+    )
+
+    from ..ai_service import build_six_month_dar_digest, generate_criterion_comments
+    from .attendance import get_employee_attendance_stats
+
+    monthly_digest = build_six_month_dar_digest(dars)
+    att_stats = get_employee_attendance_stats(employee_id=employee_id, db=db, current_user=current_user)
+    dept_name = emp.department.name if emp.department else "Academic / Administrative Unit"
+    period_label = (latest_renewal.period if latest_renewal and latest_renewal.period else None) or datetime.datetime.utcnow().strftime("Evaluation Cycle %Y")
+
+    generated = generate_criterion_comments(
+        employee_name=emp.full_name,
+        department_name=dept_name,
+        position=emp.job_title or "COS Personnel",
+        period=period_label,
+        criteria=criteria,
+        monthly_digest=monthly_digest,
+        attendance_stats=att_stats,
+        target_criterion_id=req.criterion_id,
+    )
+
+    merged_comments = dict(existing_cached_comments)
+    merged_comments.update(generated)
+    now_iso = datetime.datetime.utcnow().isoformat()
+    digest_meta = {
+        "months_covered": monthly_digest.get("months_covered", 0),
+        "span_label": monthly_digest.get("span_label", ""),
+        "total_dar_days": monthly_digest.get("total_dar_days", 0),
+        "total_tasks": monthly_digest.get("total_tasks", 0),
+        "total_hours": monthly_digest.get("total_hours", 0.0),
+    }
+
+    if latest_renewal:
+        updated_synthesis = dict(existing_synthesis)
+        updated_synthesis["criterion_comments"] = merged_comments
+        updated_synthesis["criterion_digest_meta"] = digest_meta
+        updated_synthesis["criterion_comments_generated_at"] = now_iso
+        latest_renewal.ai_synthesis = updated_synthesis
+        db.add(latest_renewal)
+        db.commit()
+
+    return {
+        "employee_id": employee_id,
+        "criteria_comments": generated if req.criterion_id else {cid: merged_comments[cid] for cid in criteria_ids if cid in merged_comments},
+        "digest_meta": digest_meta,
+        "cached": False,
+        "generated_at": now_iso,
     }
 
 

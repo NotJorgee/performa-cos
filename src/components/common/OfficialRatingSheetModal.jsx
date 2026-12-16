@@ -5,6 +5,7 @@ import {
   EVSU_PERFORMANCE_CRITERIA,
   EVSU_RATING_SCALE,
   getPerformanceInterpretation,
+  getActiveEvaluationTemplate,
 } from './DynamicRubric';
 import { exportElementToPdf } from '../../utils/evaluationPdf';
 import { EvsuDocumentHeader, EvsuDocumentFooter } from '../../utils/evsuLetterhead';
@@ -18,8 +19,17 @@ function SingleRatingSheet({
   contractPeriod = 'Jul 01, 2026 – Dec 31, 2026',
   sheet = {},
 }) {
-  const criteria = EVSU_PERFORMANCE_CRITERIA;
+  const activeTemplate = getActiveEvaluationTemplate();
+  const criteria =
+    sheet.criteria && sheet.criteria.length > 0
+      ? sheet.criteria
+      : activeTemplate?.criteria?.length > 0
+      ? activeTemplate.criteria
+      : EVSU_PERFORMANCE_CRITERIA;
+  const maxRawScore = criteria.length > 0 ? criteria.length * 10 : 60;
   const currentScores = sheet.scores || {};
+  const currentComments = sheet.comments || sheet.dimensionComments || {};
+  const hasPerCriterionComments = Object.values(currentComments).some((v) => Boolean(String(v || '').trim()));
   const computedRawSum =
     sheet.rawScore !== null && sheet.rawScore !== undefined
       ? Number(sheet.rawScore)
@@ -29,7 +39,7 @@ function SingleRatingSheet({
     Number(
       sheet.scaledScore !== null && sheet.scaledScore !== undefined
         ? sheet.scaledScore
-        : Math.round(((computedRawSum / 60) * 100) * 10) / 10
+        : Math.round(((computedRawSum / maxRawScore) * 100) * 10) / 10
     ) || 0;
 
   const interpretationObj = getPerformanceInterpretation(computedScaledScore) || { interpretation: 'Satisfactory' };
@@ -37,7 +47,7 @@ function SingleRatingSheet({
   const isPeer = sheet.evaluatorRole === 'Peer';
   const displayEvaluatorName = isPeer ? 'Peer Evaluator (Anonymized)' : (sheet.evaluatorName || '—');
   const displayEvaluatorPosition = isPeer ? 'COS Colleague' : (sheet.evaluatorPosition || 'Department Head');
-  const sheetStrengths = sheet.strengths || 'Consistent accomplishment of assigned departmental tasks.';
+  const sheetStrengths = sheet.strengths || '';
   const sheetRecommendation = sheet.recommendation || 'Recommended for Renewal';
   const sheetDate = sheet.evaluationDate || 'Dec 18, 2026';
 
@@ -207,6 +217,18 @@ function SingleRatingSheet({
                       {item.description}
                     </span>
                   </div>
+                  <div
+                    style={{
+                      marginTop: '6px',
+                      fontSize: '11.5px',
+                      lineHeight: 1.4,
+                    }}
+                  >
+                    <b>Comments:</b>{' '}
+                    <span style={{ fontWeight: 'normal' }}>
+                      {currentComments[item.id] ? currentComments[item.id] : '—'}
+                    </span>
+                  </div>
                 </td>
                 {[2, 4, 6, 8, 10].map((val) => (
                   <td
@@ -274,14 +296,14 @@ function SingleRatingSheet({
                 {Number(computedScaledScore || 0).toFixed(1)}% ({interpretationObj?.interpretation || 'Satisfactory'})
               </div>
               <div style={{ fontSize: '11px', fontWeight: 'normal', marginTop: '2px' }}>
-                Raw Score: {Number(computedRawSum || 0).toFixed(0)} / 60
+                Raw Score: {Number(computedRawSum || 0).toFixed(0)} / {maxRawScore}
               </div>
             </td>
           </tr>
         </tbody>
       </table>
 
-      {/* COMMENTS AND RECOMMENDATIONS Section */}
+      {/* RECOMMENDATION Section (Per-criterion Comments appear inside each criterion row above) */}
       <div
         style={{
           border: '2px solid #000',
@@ -297,25 +319,26 @@ function SingleRatingSheet({
             marginBottom: '8px',
           }}
         >
-          COMMENTS AND RECOMMENDATIONS
+          RECOMMENDATION
         </div>
 
-        <div style={{ marginBottom: '12px' }}>
-          <div style={{ fontWeight: 'bold', marginBottom: '4px' }}>
-            Strengths of the Employee/Areas for Improvement:
+        {!hasPerCriterionComments && sheetStrengths && (
+          <div style={{ marginBottom: '10px' }}>
+            <div style={{ fontWeight: 'bold', marginBottom: '3px', fontSize: '11.5px' }}>
+              Supervisory Remarks (Legacy Record):
+            </div>
+            <div
+              style={{
+                padding: '3px 6px',
+                borderBottom: '1px solid #555',
+                fontSize: '11.5px',
+                lineHeight: 1.4,
+              }}
+            >
+              {sheetStrengths}
+            </div>
           </div>
-          <div
-            style={{
-              minHeight: '44px',
-              padding: '4px 6px',
-              borderBottom: '1px solid #555',
-              fontSize: '12px',
-              lineHeight: 1.45,
-            }}
-          >
-            {sheetStrengths}
-          </div>
-        </div>
+        )}
 
         <div>
           <div style={{ fontWeight: 'bold', marginBottom: '6px' }}>
@@ -445,6 +468,7 @@ export default function OfficialRatingSheetModal({
   evaluatorPosition = 'Department Head',
   evaluationDate = 'Dec 18, 2026',
   scores = {},
+  comments = {},
   strengths = '',
   recommendation = 'Recommended for Renewal',
   rawScore = null,
@@ -466,6 +490,7 @@ export default function OfficialRatingSheetModal({
             evaluatorPosition,
             evaluationDate,
             scores,
+            comments,
             strengths,
             recommendation,
             rawScore,

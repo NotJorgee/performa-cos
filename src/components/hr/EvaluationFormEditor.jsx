@@ -25,6 +25,8 @@ import {
   getNextTemplateVersion,
   DEFAULT_RATING_SCALE,
   DEFAULT_RECOMMENDATIONS,
+  CRITERION_AI_SOURCE_OPTIONS,
+  UNLOGGED_CRITERION_PLACEHOLDER,
 } from '../../utils/evaluationTemplate';
 import { getPerformanceInterpretation } from '../common/DynamicRubric';
 
@@ -44,7 +46,7 @@ export default function EvaluationFormEditor({
 
   // Live scoring state (mirrors DynamicRubric evaluator behavior)
   const [scores, setScores] = useState({});
-  const [strengths, setStrengths] = useState('');
+  const [previewComments, setPreviewComments] = useState({});
   const [recommendation, setRecommendation] = useState('');
 
   // Load active template from backend API on mount
@@ -98,6 +100,7 @@ export default function EvaluationFormEditor({
       title: 'New Evaluation Criterion',
       description:
         'Accuracy, efficiency, and dependability of contracted work deliverables.',
+      ai_source: 'auto',
     };
     setTemplate((prev) => ({
       ...prev,
@@ -357,7 +360,7 @@ export default function EvaluationFormEditor({
           }}
         >
           <CircleAlert size={14} color="#d97706" style={{ flexShrink: 0 }} />
-          <span>Click any criterion title or description below to edit inline. Reorder rows with the action controls.</span>
+          <span>Click any criterion title or description below to edit inline, choose its AI comment source, or reorder rows with the action controls.</span>
         </div>
       )}
 
@@ -577,6 +580,47 @@ export default function EvaluationFormEditor({
                             }}
                             placeholder="Detailed description of performance standard..."
                           />
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '8px',
+                              marginTop: '8px',
+                              flexWrap: 'wrap',
+                            }}
+                          >
+                            <label
+                              style={{
+                                fontSize: '11.5px',
+                                fontWeight: 700,
+                                color: 'var(--ink-700)',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              AI Comment Source:
+                            </label>
+                            <select
+                              className="input"
+                              value={item.ai_source || 'auto'}
+                              onChange={(e) =>
+                                handleUpdateCriterion(item.id, 'ai_source', e.target.value)
+                              }
+                              style={{
+                                fontSize: '12px',
+                                padding: '4px 8px',
+                                flex: 1,
+                                minWidth: '200px',
+                                borderColor: 'var(--line)',
+                                background: '#fff',
+                              }}
+                            >
+                              {CRITERION_AI_SOURCE_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
                         </div>
                       ) : (
                         <div>
@@ -589,8 +633,43 @@ export default function EvaluationFormEditor({
                           >
                             {idx + 1}. {item.title}
                           </div>
-                          <div className="muted" style={{ fontSize: '12.5px', lineHeight: 1.4 }}>
+                          <div className="muted" style={{ fontSize: '12.5px', lineHeight: 1.4, marginBottom: '10px' }}>
                             {item.description}
+                          </div>
+                          <div
+                            style={{
+                              borderTop: '1px dashed var(--line)',
+                              paddingTop: '8px',
+                            }}
+                          >
+                            <label
+                              style={{
+                                display: 'block',
+                                fontSize: '11.5px',
+                                fontWeight: 700,
+                                color: 'var(--ink-700)',
+                                marginBottom: '4px',
+                              }}
+                            >
+                              Comments: <span style={{ color: 'var(--red-600)' }}>*</span>
+                            </label>
+                            <textarea
+                              className="form-control"
+                              rows={2}
+                              value={previewComments[item.id] || ''}
+                              onChange={(e) =>
+                                setPreviewComments((prev) => ({
+                                  ...prev,
+                                  [item.id]: e.target.value,
+                                }))
+                              }
+                              placeholder={
+                                item.ai_source === 'manual'
+                                  ? UNLOGGED_CRITERION_PLACEHOLDER
+                                  : 'AI will auto-draft a 6-month summary here during evaluation (editable by Department Head)...'
+                              }
+                              style={{ fontSize: '12px', lineHeight: 1.4 }}
+                            />
                           </div>
                         </div>
                       )}
@@ -799,7 +878,7 @@ export default function EvaluationFormEditor({
           </table>
         </div>
 
-        {/* COMMENTS AND RECOMMENDATIONS (Actual Evaluation Format) */}
+        {/* RECOMMENDATION (Per-criterion Comments live inside each rubric row above) */}
         <div
           className="card"
           style={{
@@ -811,7 +890,7 @@ export default function EvaluationFormEditor({
         >
           <h3
             style={{
-              margin: '0 0 14px',
+              margin: '0 0 6px',
               fontSize: '15px',
               fontWeight: 800,
               color: 'var(--ink-900)',
@@ -819,25 +898,11 @@ export default function EvaluationFormEditor({
               letterSpacing: '0.4px',
             }}
           >
-            COMMENTS AND RECOMMENDATIONS
+            RENEWAL RECOMMENDATION
           </h3>
-
-          {/* Qualitative Prompt: Strengths and Areas for Improvement */}
-          <div className="form-group" style={{ marginBottom: '16px' }}>
-            <label style={{ fontWeight: 700, fontSize: '13.5px', display: 'block', marginBottom: '4px' }}>
-              Strengths of the Employee / Areas for Improvement <span style={{ color: 'var(--red-600)' }}>*</span>
-            </label>
-            <p className="muted" style={{ margin: '0 0 6px', fontSize: '12.5px' }}>
-              Detailed qualitative feedback highlighting observed competencies, dependability, task outputs, and areas for professional development.
-            </p>
-            <textarea
-              className="form-control"
-              rows="3"
-              placeholder="Type specific qualitative observations here..."
-              value={strengths}
-              onChange={(e) => setStrengths(e.target.value)}
-            />
-          </div>
+          <p className="muted" style={{ margin: '0 0 14px', fontSize: '12.5px' }}>
+            Qualitative comments are recorded individually inside each criterion row above (matching the official EVSU paper form).
+          </p>
 
           {/* Recommendation: Exact 3 Options from Section V */}
           <div className="form-group" style={{ margin: 0 }}>

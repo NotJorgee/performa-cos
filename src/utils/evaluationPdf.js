@@ -1,6 +1,10 @@
 import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
-import { EVSU_PERFORMANCE_CRITERIA, getPerformanceInterpretation } from '../components/common/DynamicRubric';
+import {
+  EVSU_PERFORMANCE_CRITERIA,
+  getPerformanceInterpretation,
+  getActiveEvaluationTemplate,
+} from '../components/common/DynamicRubric';
 import { buildEvsuFooterHtml, buildEvsuHeaderHtml } from './evsuLetterhead';
 import { getDepartmentSupervisor, isGenericSupervisorPlaceholder } from './departments';
 import { escapeHtml } from './htmlEscape';
@@ -119,7 +123,15 @@ export async function generateEvaluationPdf({
   supervisorName = '',
   qualitativeStrengths = '',
   qualitativeRecommendations = '',
+  dimensionComments = null,
 }) {
+  const activeTemplate = getActiveEvaluationTemplate();
+  const criteria =
+    activeTemplate?.criteria?.length > 0
+      ? activeTemplate.criteria
+      : EVSU_PERFORMANCE_CRITERIA;
+  const maxRawScore = criteria.length > 0 ? criteria.length * 10 : 60;
+
   const resolvedSupervisor =
     supervisorName && !isGenericSupervisorPlaceholder(supervisorName)
       ? supervisorName
@@ -129,18 +141,17 @@ export async function generateEvaluationPdf({
   const rawSum =
     cycle.rawScore !== undefined && cycle.rawScore !== null
       ? Number(cycle.rawScore)
-      : Math.round((scoreVal / 100) * 60);
+      : Math.round((scoreVal / 100) * maxRawScore);
   const scaledScore = Number(cycle.scaledScore ?? scoreVal);
   const interpretation =
     cycle.interpretation || getPerformanceInterpretation(scaledScore)?.interpretation || 'Satisfactory';
 
   const defaultScores = generateCriteriaScores(scoreVal);
   const scores = cycle.dimensionScores || defaultScores;
+  const commentsMap = dimensionComments || cycle.dimensionComments || cycle.comments || {};
+  const hasPerCriterionComments = Object.values(commentsMap).some((v) => Boolean(String(v || '').trim()));
 
-  const strengths =
-    cycle.strengths ||
-    qualitativeStrengths ||
-    'Consistently fulfilled assigned duties with dependable quality and reliable university service.';
+  const strengths = cycle.strengths || qualitativeStrengths || '';
   const recommendation =
     cycle.recommendation ||
     qualitativeRecommendations ||
@@ -232,12 +243,16 @@ export async function generateEvaluationPdf({
           </tr>
         </thead>
         <tbody>
-          ${EVSU_PERFORMANCE_CRITERIA.map((item) => {
+          ${criteria.map((item) => {
             const itemScore = Number(scores[item.id]) || 0;
+            const itemComment = commentsMap[item.id] ? String(commentsMap[item.id]).trim() : '';
             return `
               <tr style="border-bottom: 1px solid #000;">
                 <td style="padding: 6px 8px; border-right: 1px solid #000; vertical-align: top;">
                   <div style="font-weight: bold;">${escapeHtml(item.title)} – <span style="font-weight: normal;">${escapeHtml(item.description)}</span></div>
+                  <div style="margin-top: 5px; font-size: 11px; line-height: 1.35;">
+                    <b>Comments:</b> <span style="font-weight: normal;">${itemComment ? escapeHtml(itemComment) : '—'}</span>
+                  </div>
                 </td>
                 ${[2, 4, 6, 8, 10]
                   .map(
@@ -262,22 +277,24 @@ export async function generateEvaluationPdf({
                 ${scaledScore.toFixed(1)}% (${escapeHtml(interpretation)})
               </div>
               <div style="font-size: 10.5px; font-weight: normal; margin-top: 2px;">
-                Raw Score: ${rawSum} / 60
+                Raw Score: ${rawSum} / ${maxRawScore}
               </div>
             </td>
           </tr>
         </tbody>
       </table>
 
-      <!-- Comments and Recommendations -->
+      <!-- Recommendation (Per-criterion Comments appear inside each criterion row above) -->
       <div style="border: 2px solid #000; margin-bottom: 14px; padding: 8px 10px; font-size: 11.5px;">
-        <div style="font-weight: bold; font-size: 12px; margin-bottom: 6px;">COMMENTS AND RECOMMENDATIONS</div>
+        <div style="font-weight: bold; font-size: 12px; margin-bottom: 6px;">RECOMMENDATION</div>
+        ${!hasPerCriterionComments && strengths ? `
         <div style="margin-bottom: 8px;">
-          <div style="font-weight: bold; margin-bottom: 3px;">Strengths of the Employee/Areas for Improvement:</div>
-          <div style="min-height: 28px; padding: 2px 4px; border-bottom: 1px solid #555; font-size: 11.5px; line-height: 1.4;">
+          <div style="font-weight: bold; margin-bottom: 3px;">Supervisory Remarks (Legacy Record):</div>
+          <div style="min-height: 22px; padding: 2px 4px; border-bottom: 1px solid #555; font-size: 11px; line-height: 1.35;">
             ${escapeHtml(strengths)}
           </div>
         </div>
+        ` : ''}
         <div>
           <div style="font-weight: bold; margin-bottom: 4px;">Recommendation:</div>
           <div style="display: flex; flex-direction: column; gap: 4px; margin-left: 6px;">

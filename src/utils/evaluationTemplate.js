@@ -1,41 +1,57 @@
 // Official EVSU Ormoc Campus Standard Evaluation Form Template and Manager
 import { api } from '../services/api';
 
+export const UNLOGGED_CRITERION_PLACEHOLDER =
+  'AI could not summarize this criterion because it was not part of the compiled DARs — please type your supervisory comment.';
+
+export const CRITERION_AI_SOURCE_OPTIONS = [
+  { value: 'auto', label: 'Auto-Detect from Criterion Title & Description' },
+  { value: 'dar_tasks', label: '6-Month Compiled DAR Logs' },
+  { value: 'attendance_dtr', label: '6-Month Attendance / DTR Records' },
+  { value: 'manual', label: 'Manual Observation Only (Not in DAR)' },
+];
+
 export const DEFAULT_EVSU_CRITERIA = [
   {
     id: 'job_knowledge',
     title: 'Job Knowledge',
     description:
       'Understands duties, responsibilities, has ability to use materials needed, and has the level of proficiency required to accomplish the work.',
+    ai_source: 'dar_tasks',
   },
   {
     id: 'work_quality',
     title: 'Work Quality',
     description: 'Accuracy, thoroughness, dependability of result.',
+    ai_source: 'dar_tasks',
   },
   {
     id: 'attendance',
     title: 'Attendance',
     description:
       'Reports to work as scheduled. Follows established procedures for breaks. Notifies supervisor in advance of scheduling changes.',
+    ai_source: 'attendance_dtr',
   },
   {
     id: 'initiative',
     title: 'Initiative',
     description:
       'Ability to be self-directed, efficient, creative and resourceful. Assumes extra work on own initiative, adapts quickly to new responsibilities.',
+    ai_source: 'dar_tasks',
   },
   {
     id: 'work_attitude',
     title: 'Work Attitude and Cooperation',
     description:
       'Extent to which employee demonstrates a positive attitude and promotes cooperation with supervisors, peers, and others.',
+    ai_source: 'manual',
   },
   {
     id: 'dependability',
     title: 'Dependability',
     description:
       'Extent to which employee can be counted on to carry out instructions and fulfill job responsibilities.',
+    ai_source: 'dar_tasks',
   },
 ];
 

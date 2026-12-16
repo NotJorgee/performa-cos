@@ -1,5 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { getActiveEvaluationTemplate, fetchActiveTemplateFromApi } from '../../utils/evaluationTemplate';
+import { Sparkles, RefreshCw, AlertCircle } from 'lucide-react';
+import {
+  getActiveEvaluationTemplate,
+  fetchActiveTemplateFromApi,
+  UNLOGGED_CRITERION_PLACEHOLDER,
+} from '../../utils/evaluationTemplate';
 import PredictiveTextarea from './PredictiveTextarea';
 
 export { getActiveEvaluationTemplate };
@@ -164,8 +169,14 @@ export default function DynamicRubric({
   employeeJobTitle = 'Admin Aide',
   evaluatorRole = 'Immediate Supervisor', // 'Immediate Supervisor' | 'Peer' | 'HRMO'
   initialScores = {},
+  initialComments = {},
   initialStrengths = '',
   initialRecommendation = '',
+  aiCriterionMeta = {},
+  aiLoading = false,
+  aiRegeneratingId = null,
+  digestMeta = null,
+  onRegenerateAiComments = null,
   onSaveDraft = () => {},
   onSubmit = () => {},
   readOnly = false,
@@ -195,9 +206,8 @@ export default function DynamicRubric({
 
   const criteria = propCriteria || template.criteria || EVSU_PERFORMANCE_CRITERIA;
 
-  const defaultStrengths = initialStrengths || '';
   const [scores, setScores] = useState(initialScores || {});
-  const [strengths, setStrengths] = useState(defaultStrengths);
+  const [comments, setComments] = useState(initialComments || {});
   const [recommendation, setRecommendation] = useState(initialRecommendation || '');
 
   useEffect(() => {
@@ -207,10 +217,28 @@ export default function DynamicRubric({
   }, [JSON.stringify(initialScores)]);
 
   useEffect(() => {
-    if (initialStrengths !== undefined && initialStrengths !== null) {
-      setStrengths(initialStrengths);
+    if (initialComments && Object.keys(initialComments).length > 0) {
+      setComments((prev) => ({ ...initialComments, ...prev }));
     }
-  }, [initialStrengths]);
+  }, [JSON.stringify(initialComments)]);
+
+  // Auto-populate blank criterion comments when 6-month AI drafts arrive (never overwrite supervisor edits)
+  useEffect(() => {
+    if (readOnly || !aiCriterionMeta || Object.keys(aiCriterionMeta).length === 0) return;
+    setComments((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      Object.entries(aiCriterionMeta).forEach(([cid, entry]) => {
+        const draftText = typeof entry === 'string' ? entry : entry?.comment || '';
+        const statusVal = typeof entry === 'object' ? entry?.status : 'generated';
+        if (statusVal === 'generated' && draftText.trim() && !(next[cid] || '').trim()) {
+          next[cid] = draftText.trim();
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
+    });
+  }, [JSON.stringify(aiCriterionMeta), readOnly]);
 
   useEffect(() => {
     if (initialRecommendation !== undefined && initialRecommendation !== null) {
@@ -223,6 +251,7 @@ export default function DynamicRubric({
   const scoredCount = Object.keys(scores).filter((k) =>
     criteria.some((c) => c.id === k)
   ).length;
+  const commentedCount = criteria.filter((c) => Boolean((comments[c.id] || '').trim())).length;
 
   const rawSum = criteria.reduce(
     (acc, curr) => acc + (Number(scores[curr.id]) || 0),
@@ -235,28 +264,42 @@ export default function DynamicRubric({
   const currentInterpretation =
     scoredCount > 0 ? getPerformanceInterpretation(scaledScore) : null;
 
-  const hasProgress = Object.keys(scores).length > 0 || Boolean(strengths.trim()) || Boolean(recommendation);
+  const buildCombinedStrengthsSummary = (commentMap) =>
+    criteria
+      .map((c) => {
+        const txt = (commentMap[c.id] || '').trim();
+        return txt ? `${c.title}: ${txt}` : '';
+      })
+      .filter(Boolean)
+      .join(' | ');
+
+  const hasProgress =
+    Object.keys(scores).length > 0 ||
+    commentedCount > 0 ||
+    Boolean(recommendation);
 
   const onSaveDraftRef = useRef(onSaveDraft);
   useEffect(() => {
     onSaveDraftRef.current = onSaveDraft;
   }, [onSaveDraft]);
 
-  // Auto-save whenever rubric scoring or qualitative feedback is modified
+  // Auto-save whenever rubric scoring or per-criterion comments are modified
   useEffect(() => {
     if (readOnly) return;
     if (hasProgress && onSaveDraftRef.current) {
       onSaveDraftRef.current({
         scores,
-        strengths,
+        comments,
+        strengths: buildCombinedStrengthsSummary(comments),
         recommendation,
         rawSum,
         scaledScore,
         scoredCount,
+        commentedCount,
         hasProgress: true,
       });
     }
-  }, [scores, strengths, recommendation, rawSum, scaledScore, scoredCount, readOnly, hasProgress]);
+  }, [scores, comments, recommendation, rawSum, scaledScore, scoredCount, commentedCount, readOnly, hasProgress]);
 
   // Flush auto-save on component unmount (e.g. user clicks back button or navigates away)
   useEffect(() => {
@@ -264,23 +307,53 @@ export default function DynamicRubric({
       if (!readOnly && hasProgress && onSaveDraftRef.current) {
         onSaveDraftRef.current({
           scores,
-          strengths,
+          comments,
+          strengths: buildCombinedStrengthsSummary(comments),
           recommendation,
           rawSum,
           scaledScore,
           scoredCount,
+          commentedCount,
           hasProgress: true,
         });
       }
     };
-  }, [readOnly, hasProgress, scores, strengths, recommendation, rawSum, scaledScore, scoredCount]);
+  }, [readOnly, hasProgress, scores, comments, recommendation, rawSum, scaledScore, scoredCount, commentedCount]);
 
   const handleScoreClick = (itemId, val) => {
     if (readOnly) return;
     setScores((prev) => ({ ...prev, [itemId]: val }));
   };
 
-  const isComplete = scoredCount === totalItems && !!recommendation;
+  const handleCommentChange = (itemId, val) => {
+    if (readOnly) return;
+    setComments((prev) => ({ ...prev, [itemId]: val }));
+  };
+
+  const handleRegenerateClick = async (criterionId = null) => {
+    if (readOnly || !onRegenerateAiComments) return;
+    const regenerated = await onRegenerateAiComments(criterionId);
+    if (regenerated && typeof regenerated === 'object') {
+      setComments((prev) => {
+        const next = { ...prev };
+        Object.entries(regenerated).forEach(([cid, entry]) => {
+          const textVal = typeof entry === 'string' ? entry : entry?.comment || '';
+          const statusVal = typeof entry === 'object' ? entry?.status : 'generated';
+          if (statusVal === 'generated' && textVal.trim()) {
+            next[cid] = textVal.trim();
+          } else if (criterionId && cid === criterionId) {
+            next[cid] = '';
+          }
+        });
+        return next;
+      });
+    }
+  };
+
+  const isComplete =
+    scoredCount === totalItems &&
+    commentedCount === totalItems &&
+    !!recommendation;
 
   return (
     <div className="dynamic-rubric">
@@ -316,6 +389,13 @@ export default function DynamicRubric({
               {scoredCount} / {totalItems}
             </b>{' '}
             Scored
+          </span>
+          <span className="muted">·</span>
+          <span>
+            <b>
+              {commentedCount} / {totalItems}
+            </b>{' '}
+            Comments
           </span>
           <span className="muted">·</span>
           <span>
@@ -456,6 +536,56 @@ export default function DynamicRubric({
         </div>
       )}
 
+      {/* AI 6-Month DAR Per-Criterion Comment Assistant Banner */}
+      {!readOnly && onRegenerateAiComments && (
+        <div
+          style={{
+            marginBottom: '16px',
+            padding: '10px 14px',
+            background: '#f8f5ff',
+            border: '1px solid #ddd6fe',
+            borderRadius: '8px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '10px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', color: '#4c1d95', flex: 1, minWidth: '240px' }}>
+            <Sparkles size={16} color="#6d28d9" style={{ flexShrink: 0 }} />
+            <div>
+              <b>AI 6-Month DAR Criterion Summaries:</b>{' '}
+              {aiLoading
+                ? 'Analyzing 6 months of compiled DARs and attendance logs to draft criterion comments...'
+                : digestMeta && digestMeta.total_tasks > 0
+                ? `Summarized ${digestMeta.total_tasks} logged task(s) across ${digestMeta.months_covered || 1} month(s) (${digestMeta.span_label || 'Active Term'}). Edit or overwrite any row freely.`
+                : 'Comments inside each criterion row can be auto-drafted from compiled DARs or entered manually.'}
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={aiLoading || Boolean(aiRegeneratingId)}
+            onClick={() => handleRegenerateClick(null)}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              background: '#ffffff',
+              borderColor: '#c4b5fd',
+              color: '#5b21b6',
+              fontWeight: 700,
+              fontSize: '12px',
+              cursor: aiLoading || aiRegeneratingId ? 'wait' : 'pointer',
+            }}
+          >
+            <RefreshCw size={13} className={aiLoading || aiRegeneratingId === '__all__' ? 'spin' : ''} />
+            {aiLoading || aiRegeneratingId === '__all__' ? 'Drafting AI Comments...' : 'Regenerate All AI Comments'}
+          </button>
+        </div>
+      )}
+
       {/* Rubric Matrix */}
       <div
         className="rubric-matrix-wrap"
@@ -464,14 +594,30 @@ export default function DynamicRubric({
         <table className="data-table rubric-matrix">
           <thead>
             <tr>
-              <th style={{ width: '55%' }}>Criteria &amp; Description</th>
-              <th style={{ width: '45%', textAlign: 'center' }}>
+              <th style={{ width: '62%' }}>Criteria, Description &amp; Comments</th>
+              <th style={{ width: '38%', textAlign: 'center' }}>
                 Rating Scale (2 · 4 · 6 · 8 · 10)
               </th>
             </tr>
           </thead>
           <tbody>
-            {criteria.map((item, idx) => (
+            {criteria.map((item, idx) => {
+              const meta = aiCriterionMeta?.[item.id] || null;
+              const isManualOnly =
+                item.ai_source === 'manual' ||
+                meta?.source === 'manual_required' ||
+                meta?.status === 'not_in_dar' ||
+                meta?.status === 'no_dar_data';
+              const isRowRegenerating =
+                aiLoading || aiRegeneratingId === '__all__' || aiRegeneratingId === item.id;
+              const rowComment = comments[item.id] || '';
+              const rowPlaceholder =
+                meta?.placeholder ||
+                (item.ai_source === 'manual'
+                  ? UNLOGGED_CRITERION_PLACEHOLDER
+                  : 'Enter supervisory performance comment for this criterion...');
+
+              return (
               <tr key={item.id}>
                 <td
                   className="rubric-item-cell"
@@ -493,9 +639,133 @@ export default function DynamicRubric({
                   </div>
                   <div
                     className="muted"
-                    style={{ fontSize: '12.5px', lineHeight: 1.4 }}
+                    style={{ fontSize: '12.5px', lineHeight: 1.4, marginBottom: '10px' }}
                   >
                     {item.description}
+                  </div>
+
+                  {/* Per-Criterion Comments (1:1 with Official EVSU Paper Rating Form) */}
+                  <div
+                    style={{
+                      borderTop: '1px dashed var(--line)',
+                      paddingTop: '8px',
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                        gap: '6px',
+                        marginBottom: '5px',
+                      }}
+                    >
+                      <label
+                        htmlFor={`criterion_comment_${item.id}`}
+                        style={{
+                          fontWeight: 700,
+                          fontSize: '12px',
+                          color: 'var(--ink-800)',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                        }}
+                      >
+                        <span>
+                          Comments: {!readOnly && <span style={{ color: 'var(--red-600)' }}>*</span>}
+                        </span>
+                        {!readOnly && meta?.status === 'generated' && (
+                          <span
+                            style={{
+                              fontSize: '10.5px',
+                              fontWeight: 700,
+                              color: '#5b21b6',
+                              background: '#f3e8ff',
+                              border: '1px solid #ddd6fe',
+                              padding: '1px 6px',
+                              borderRadius: '999px',
+                            }}
+                          >
+                            {meta.source === 'attendance_dtr' ? 'AI Draft · 6-Mo DTR' : 'AI Draft · 6-Mo DAR'}
+                          </span>
+                        )}
+                        {!readOnly && isManualOnly && !rowComment.trim() && (
+                          <span
+                            style={{
+                              fontSize: '10.5px',
+                              fontWeight: 700,
+                              color: '#b45309',
+                              background: '#fffbeb',
+                              border: '1px solid #fde68a',
+                              padding: '1px 6px',
+                              borderRadius: '999px',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '3px',
+                            }}
+                          >
+                            <AlertCircle size={10} /> Manual Input Required
+                          </span>
+                        )}
+                      </label>
+
+                      {!readOnly && onRegenerateAiComments && item.ai_source !== 'manual' && meta?.source !== 'manual_required' && (
+                        <button
+                          type="button"
+                          onClick={() => handleRegenerateClick(item.id)}
+                          disabled={isRowRegenerating}
+                          style={{
+                            border: '1px solid #ddd6fe',
+                            background: '#ffffff',
+                            color: '#6d28d9',
+                            borderRadius: '6px',
+                            padding: '2px 8px',
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            cursor: isRowRegenerating ? 'wait' : 'pointer',
+                          }}
+                          title="Re-draft this criterion comment from 6 months of compiled DARs"
+                        >
+                          <RefreshCw size={11} />
+                          {isRowRegenerating ? 'Drafting...' : 'Regenerate AI'}
+                        </button>
+                      )}
+                    </div>
+
+                    {readOnly ? (
+                      <div
+                        style={{
+                          fontSize: '12.5px',
+                          lineHeight: 1.45,
+                          color: rowComment ? 'var(--ink-800)' : 'var(--ink-500)',
+                          background: '#f8fafc',
+                          border: '1px solid var(--line)',
+                          borderRadius: '6px',
+                          padding: '7px 10px',
+                          fontStyle: rowComment ? 'normal' : 'italic',
+                        }}
+                      >
+                        {rowComment || 'No per-criterion comment recorded.'}
+                      </div>
+                    ) : (
+                      <PredictiveTextarea
+                        id={`criterion_comment_${item.id}`}
+                        rows={2}
+                        disabled={readOnly}
+                        placeholder={isRowRegenerating ? 'Generating 6-month AI summary...' : rowPlaceholder}
+                        value={rowComment}
+                        onChange={(e) => handleCommentChange(item.id, e.target.value)}
+                        contextType="evaluation"
+                        fieldName={item.id}
+                        role={employeeJobTitle}
+                        dimensionScores={scores}
+                        itemContext={`Criterion: ${item.title} (${item.description}). Evaluator: ${evaluatorRole}.`}
+                      />
+                    )}
                   </div>
                 </td>
                 <td
@@ -553,7 +823,8 @@ export default function DynamicRubric({
                   )}
                 </td>
               </tr>
-            ))}
+              );
+            })}
 
             {/* Overall Rating Row in Table */}
             <tr
@@ -580,7 +851,7 @@ export default function DynamicRubric({
                   }}
                 >
                   <span>
-                    Raw Sum: <b>{rawSum} / 60</b>
+                    Raw Sum: <b>{rawSum} / {maxRawScore}</b>
                   </span>
                   <span className="muted">|</span>
                   <span
@@ -604,7 +875,7 @@ export default function DynamicRubric({
         </table>
       </div>
 
-      {/* COMMENTS AND RECOMMENDATIONS */}
+      {/* RENEWAL RECOMMENDATION (Per-criterion Comments live inside each rubric row above) */}
       <div
         className="card"
         style={{
@@ -616,7 +887,7 @@ export default function DynamicRubric({
       >
         <h3
           style={{
-            margin: '0 0 14px',
+            margin: '0 0 12px',
             fontSize: '15px',
             fontWeight: 800,
             color: 'var(--ink-900)',
@@ -624,39 +895,30 @@ export default function DynamicRubric({
             letterSpacing: '0.4px',
           }}
         >
-          COMMENTS AND RECOMMENDATIONS
+          RENEWAL RECOMMENDATION
         </h3>
 
-        {/* Strengths of the Employee / Areas for Improvement */}
-        <div className="form-group" style={{ marginBottom: '16px' }}>
-          <label
-            htmlFor="strengthsField"
-            style={{ fontWeight: 700, fontSize: '13.5px' }}
-          >
-            Strengths of the Employee / Areas for Improvement{' '}
-            <span style={{ color: 'var(--red-600)' }}>*</span>
-          </label>
-          <p
-            className="muted"
-            style={{ margin: '0 0 6px', fontSize: '12.5px' }}
-          >
-            Detailed qualitative feedback highlighting observed competencies,
-            dependability, task outputs, and areas for professional development.
-          </p>
-          <PredictiveTextarea
-            id="strengthsField"
-            rows={3}
-            disabled={readOnly}
-            placeholder="Type specific qualitative observations here..."
-            value={strengths}
-            onChange={(e) => setStrengths(e.target.value)}
-            contextType="evaluation"
-            fieldName="strengths"
-            role={employeeJobTitle}
-            dimensionScores={scores}
-            itemContext={`Performance Evaluation by ${evaluatorRole} for ${employeeJobTitle}. Computed Score: ${scaledScore}% (${currentInterpretation?.interpretation || 'In Progress'}).`}
-          />
-        </div>
+        {/* Legacy read-only fallback for historical evaluations recorded prior to per-criterion Comments */}
+        {readOnly && commentedCount === 0 && initialStrengths && (
+          <div className="form-group" style={{ marginBottom: '14px' }}>
+            <label style={{ fontWeight: 700, fontSize: '12.5px', display: 'block', marginBottom: '4px', color: 'var(--ink-700)' }}>
+              Recorded Overall Remarks (Legacy Format):
+            </label>
+            <div
+              style={{
+                fontSize: '13px',
+                lineHeight: 1.5,
+                padding: '8px 10px',
+                borderRadius: '6px',
+                background: '#ffffff',
+                border: '1px solid var(--line)',
+                color: 'var(--ink-800)',
+              }}
+            >
+              {initialStrengths}
+            </div>
+          </div>
+        )}
 
         {/* Recommendation (Exact 3 Options from Section V) */}
         <div className="form-group" style={{ margin: 0 }}>
@@ -725,6 +987,8 @@ export default function DynamicRubric({
               <span className="muted" style={{ fontSize: '12.5px' }}>
                 {scoredCount < totalItems
                   ? `Score all criteria (${scoredCount}/${totalItems}) to submit`
+                  : commentedCount < totalItems
+                  ? `Complete Comments on all criteria (${commentedCount}/${totalItems}) to submit`
                   : 'Please select a recommendation to submit'}
               </span>
             )}
@@ -735,15 +999,22 @@ export default function DynamicRubric({
               type="button"
               className="btn btn-primary"
               disabled={!isComplete}
-              onClick={() =>
+              onClick={() => {
+                const cleanedComments = {};
+                criteria.forEach((c) => {
+                  const val = (comments[c.id] || '').trim();
+                  if (val) cleanedComments[c.id] = val;
+                });
                 onSubmit({
                   scores,
-                  strengths: strengths.trim(),
+                  comments: cleanedComments,
+                  dimensionComments: cleanedComments,
+                  strengths: buildCombinedStrengthsSummary(cleanedComments),
                   recommendation,
                   rawSum,
                   scaledScore,
-                })
-              }
+                });
+              }}
             >
               Submit Evaluation
             </button>

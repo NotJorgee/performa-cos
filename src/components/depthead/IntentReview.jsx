@@ -18,7 +18,6 @@ import {
   Calendar,
   Layers,
 } from 'lucide-react';
-import AiPerformanceAnalysis from '../common/AiPerformanceAnalysis';
 import FastTrackModal from '../common/FastTrackModal';
 import MonthlyReport from '../employee/MonthlyReport';
 import DynamicRubric from '../common/DynamicRubric';
@@ -53,9 +52,13 @@ export default function IntentReview({
   const [filterDept, setFilterDept] = useState('ALL');
 
   // Active view states
-  const [evaluatingEmp, setEvaluatingEmp] = useState(null); // when set, opens Split-Panel Evaluation
+  const [evaluatingEmp, setEvaluatingEmp] = useState(null); // when set, opens Full-Width Evaluation Form
   const [rejectEmp, setRejectEmp] = useState(null);
   const [viewingMarEmp, setViewingMarEmp] = useState(null);
+  const [aiCriterionMeta, setAiCriterionMeta] = useState({});
+  const [aiDigestMeta, setAiDigestMeta] = useState(null);
+  const [aiCommentsLoading, setAiCommentsLoading] = useState(false);
+  const [aiRegeneratingId, setAiRegeneratingId] = useState(null);
 
   useEffect(() => {
     let isMounted = true;
@@ -147,9 +150,9 @@ export default function IntentReview({
             const achievements = aiDossier?.monthlyAccomplishments && aiDossier.monthlyAccomplishments.length > 0
               ? aiDossier.monthlyAccomplishments
               : [
-                  'Consistent on-campus attendance verified via GPS geotags.',
-                  'Fulfilled contracted departmental technical support and deliverables.',
-                  'Proactive coordination with immediate supervisor and timely shift reporting.',
+                  'Consistent daily accomplishment reporting across the active contract cycle.',
+                  'Fulfilled contracted departmental operational support and deliverables.',
+                  'Proactive coordination with immediate supervisor and timely task logging.',
                 ];
 
             const focus = 'Maintain technical proficiency and continue timely daily accomplishment reporting.';
@@ -256,31 +259,63 @@ export default function IntentReview({
 
   const handleOpenEvaluation = async (candidate, isReadOnly = false) => {
     setEvaluatingEmp({ ...candidate, isReadOnly });
+    setAiCriterionMeta({});
+    setAiDigestMeta(null);
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
     }
-    try {
-      const stats = await api.attendance.getEmployeeStats(candidate.id);
-      if (stats) {
-        setEvaluatingEmp((prev) =>
-          prev && prev.id === candidate.id
-            ? {
-                ...prev,
-                aiSummary: {
-                  ...prev.aiSummary,
-                  attendanceStats: stats,
-                },
-              }
-            : prev
-        );
+    if (!isReadOnly && api?.analytics?.generateCriterionComments) {
+      setAiCommentsLoading(true);
+      try {
+        const res = await api.analytics.generateCriterionComments(candidate.id, {
+          force_refresh: false,
+        });
+        if (res?.criteria_comments) {
+          setAiCriterionMeta(res.criteria_comments);
+        }
+        if (res?.digest_meta) {
+          setAiDigestMeta(res.digest_meta);
+        }
+      } catch (err) {
+        console.warn('Criterion AI comments load notice:', err.message);
+      } finally {
+        setAiCommentsLoading(false);
       }
+    }
+  };
+
+  const handleRegenerateCriterionComments = async (criterionId = null) => {
+    if (!evaluatingEmp || !api?.analytics?.generateCriterionComments) return null;
+    setAiRegeneratingId(criterionId || '__all__');
+    try {
+      const res = await api.analytics.generateCriterionComments(evaluatingEmp.id, {
+        criterion_id: criterionId,
+        force_refresh: true,
+      });
+      if (res?.digest_meta) {
+        setAiDigestMeta(res.digest_meta);
+      }
+      const nextMap = res?.criteria_comments || {};
+      setAiCriterionMeta((prev) => ({ ...prev, ...nextMap }));
+      showToast(
+        criterionId
+          ? 'Regenerated AI summary for the selected criterion from 6-month DAR logs.'
+          : 'Regenerated AI summaries across all criteria from 6-month DAR logs.'
+      );
+      return nextMap;
     } catch (err) {
-      console.warn('Attendance stats load notice:', err.message);
+      console.warn('Criterion AI regeneration error:', err.message);
+      showToast(err.message || 'Unable to regenerate AI comments right now.');
+      return null;
+    } finally {
+      setAiRegeneratingId(null);
     }
   };
 
   const handleBackFromEvaluation = () => {
     setEvaluatingEmp(null);
+    setAiCriterionMeta({});
+    setAiDigestMeta(null);
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
     }
@@ -300,11 +335,12 @@ export default function IntentReview({
   const handleEvaluationSubmit = async (evalData) => {
     if (!evaluatingEmp) return;
 
-    const { scores, scaledScore, rawSum, strengths, recommendation } = evalData;
+    const { scores, comments = {}, dimensionComments, scaledScore, rawSum, strengths, recommendation } = evalData;
+    const finalDimensionComments = dimensionComments || comments || {};
     const isRecommended = !recommendation.includes('Not Recommended');
     const newStatus = isRecommended ? 'Recommended' : 'Not Recommended';
 
-    // 1. Submit score to backend evaluations endpoint
+    // 1. Submit score & per-criterion comments to backend evaluations endpoint
     try {
       if (api?.evaluations?.submitEmployeeScore) {
         await api.evaluations.submitEmployeeScore(evaluatingEmp.id, {
@@ -313,6 +349,7 @@ export default function IntentReview({
           strengths,
           recommendations: recommendation,
           dimension_scores: scores,
+          dimension_comments: finalDimensionComments,
         });
       }
     } catch (err) {
@@ -422,10 +459,10 @@ export default function IntentReview({
     );
   }
 
-  // VIEW 2: SPLIT-PANEL EVALUATION INTERFACE (Triggered by "Approve & Evaluate")
+  // VIEW 2: FULL-WIDTH EVALUATION FORM WITH INLINE 6-MONTH AI CRITERION SUMMARIES
   if (evaluatingEmp) {
     return (
-      <div>
+      <div style={{ maxWidth: '1120px', margin: '0 auto' }}>
         <div className="flex-between" style={{ marginBottom: '20px', flexWrap: 'wrap', gap: '10px' }}>
           <div>
             <h1 style={{ margin: '0 0 4px', display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -436,79 +473,58 @@ export default function IntentReview({
               Department: <b>{evaluatingEmp.department || displayDepartmentName}</b> | Contract Cycle: <b>{evaluatingEmp.contractPeriod || 'COS Contract'}</b>
             </p>
           </div>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={handleBackFromEvaluation}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}
-          >
-            <ArrowLeft size={14} /> Back to Renewals &amp; Evaluations
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={() => setViewingMarEmp(evaluatingEmp)}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontWeight: 700 }}
+            >
+              <FileText size={14} /> View Accumulated DAR Logs
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={handleBackFromEvaluation}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}
+            >
+              <ArrowLeft size={14} /> Back to Renewals &amp; Evaluations
+            </button>
+          </div>
         </div>
 
         <Toast message={toastMsg} onClose={() => setToastMsg(null)} />
 
-        {/* Two-Column Split View: Left = Universal Rubric, Right = Sticky AI Dossier & Quick MAR */}
-        <div className="two-col" style={{ alignItems: 'flex-start', gap: '20px' }}>
-          {/* LEFT: Universal 6-Criteria Evaluation Rubric */}
-          <div className="card">
-            <div className="card-title" style={{ marginBottom: '6px' }}>
-              Immediate Supervisor Evaluation Rubric
-            </div>
-            <p className="muted" style={{ fontSize: '12.5px', marginTop: 0, marginBottom: '16px' }}>
-              Standard Universal Criteria for COS Personnel (0 – 100% Scale). Your evaluation score constitutes 100% of the employee's official rating.
-            </p>
-            {(() => {
-              const currentDraft = evaluatingEmp.draftEvaluation || getStoredDraft(evaluatingEmp.id) || {};
-              return (
-                <DynamicRubric
-                  key={evaluatingEmp.id}
-                  evaluatorRole="Immediate Supervisor"
-                  employeeJobTitle={evaluatingEmp.role || evaluatingEmp.jobTitle || 'COS Employee'}
-                  readOnly={evaluatingEmp.isReadOnly}
-                  initialScores={currentDraft.scores || evaluatingEmp.submittedScores || {}}
-                  initialStrengths={currentDraft.strengths || evaluatingEmp.submittedStrengths || ''}
-                  initialRecommendation={currentDraft.recommendation || evaluatingEmp.submittedRecommendation || ''}
-                  onSaveDraft={handleAutoSaveDraft}
-                  onSubmit={handleEvaluationSubmit}
-                />
-              );
-            })()}
+        {/* Full-Width Official Evaluation Rubric (Separate AI Panel Removed) */}
+        <div className="card">
+          <div className="card-title" style={{ marginBottom: '6px' }}>
+            Immediate Supervisor Evaluation Rubric
           </div>
-
-          {/* RIGHT: Sticky AI DAR Performance Analysis & MAR Shortcut */}
-          <div style={{ position: 'sticky', top: '88px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <AiPerformanceAnalysis
-              aiSummary={evaluatingEmp.aiSummary}
-              totalDarEntries={evaluatingEmp.totalDarEntries}
-              employeeName={evaluatingEmp.fullName}
-              scrollable={true}
-              maxHeight="calc(100vh - 160px)"
-            />
-
-            <div>
-              <button
-                type="button"
-                className="btn btn-sm btn-primary"
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  fontWeight: 700,
-                  fontSize: '12.5px',
-                  cursor: 'pointer',
-                  width: '100%',
-                  justifyContent: 'center',
-                  padding: '9px 16px',
-                  borderRadius: '8px',
-                  boxShadow: '0 2px 6px rgba(122, 12, 46, 0.15)',
-                }}
-                onClick={() => setViewingMarEmp(evaluatingEmp)}
-              >
-                <FileText size={15} /> View Accumulated DAR Logs →
-              </button>
-            </div>
-          </div>
+          <p className="muted" style={{ fontSize: '12.5px', marginTop: 0, marginBottom: '16px' }}>
+            Standard Universal Criteria for COS Personnel (0 – 100% Scale). Per-criterion comments are auto-drafted from 6 months of DARs where available and may be edited or overwritten before submission.
+          </p>
+          {(() => {
+            const currentDraft = evaluatingEmp.draftEvaluation || getStoredDraft(evaluatingEmp.id) || {};
+            return (
+              <DynamicRubric
+                key={evaluatingEmp.id}
+                evaluatorRole="Immediate Supervisor"
+                employeeJobTitle={evaluatingEmp.role || evaluatingEmp.jobTitle || 'COS Employee'}
+                readOnly={evaluatingEmp.isReadOnly}
+                initialScores={currentDraft.scores || evaluatingEmp.submittedScores || {}}
+                initialComments={currentDraft.comments || evaluatingEmp.submittedComments || {}}
+                initialStrengths={currentDraft.strengths || evaluatingEmp.submittedStrengths || ''}
+                initialRecommendation={currentDraft.recommendation || evaluatingEmp.submittedRecommendation || ''}
+                aiCriterionMeta={aiCriterionMeta}
+                aiLoading={aiCommentsLoading}
+                aiRegeneratingId={aiRegeneratingId}
+                digestMeta={aiDigestMeta}
+                onRegenerateAiComments={handleRegenerateCriterionComments}
+                onSaveDraft={handleAutoSaveDraft}
+                onSubmit={handleEvaluationSubmit}
+              />
+            );
+          })()}
         </div>
       </div>
     );
@@ -731,14 +747,26 @@ export default function IntentReview({
                     </div>
                   </div>
 
-                  {/* Vertical AI-Synthesized DAR Performance Analysis (Full natural height without scrollbar) */}
-                  <div style={{ marginBottom: '20px' }}>
-                    <AiPerformanceAnalysis
-                      aiSummary={candidate.aiSummary}
-                      totalDarEntries={candidate.totalDarEntries}
-                      employeeName={candidate.fullName}
-                      scrollable={false}
-                    />
+                  {/* Inline AI Note (Separate AI Panel Removed — AI drafts per-criterion Comments inside Evaluation Form) */}
+                  <div
+                    style={{
+                      marginBottom: '18px',
+                      padding: '12px 14px',
+                      background: '#f8f5ff',
+                      border: '1px solid #e9d5ff',
+                      borderRadius: '8px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '10px',
+                      fontSize: '12.5px',
+                      color: '#4c1d95',
+                    }}
+                  >
+                    <Sparkles size={16} color="#6d28d9" style={{ flexShrink: 0 }} />
+                    <div>
+                      <b>{candidate.totalDarEntries} compiled DAR task(s)</b> ready for evaluation. Clicking{' '}
+                      <b>{candidate.isHrOverruled ? 'Proceed to Evaluation' : 'Approve & Evaluate'}</b> opens the official EVSU rating form with editable 6-month AI summaries drafted directly inside each criterion&apos;s <b>Comments:</b> box.
+                    </div>
                   </div>
 
                   {/* Actions Footer */}

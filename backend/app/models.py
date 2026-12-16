@@ -181,6 +181,7 @@ class EvaluationRecord(Base):
 
     # Detailed rubric and qualitative fields
     dimension_scores = Column(JSON, nullable=True)   # Category A-E item breakdown
+    dimension_comments = Column(JSON, nullable=True)  # Per-criterion comments keyed by criterion.id
     qualitative_strengths = Column(Text, nullable=True)
     qualitative_recommendations = Column(Text, nullable=True)
 

@@ -374,6 +374,11 @@ export const api = {
       request(`/analytics/employee/${empId}/synthesize-ai`, {
         method: 'POST',
       }),
+    generateCriterionComments: (empId, payload = {}) =>
+      request(`/analytics/employee/${empId}/criterion-comments`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
   },
 
   // In-App Notifications (Phase 4)

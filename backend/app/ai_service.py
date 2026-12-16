@@ -3,12 +3,17 @@ import logging
 import urllib.request
 import urllib.error
 from typing import Dict, Any, List, Optional
-from datetime import datetime
+from datetime import datetime, date, timedelta
 
 from .config import settings
 from . import models
 
 logger = logging.getLogger("ai_service")
+
+UNLOGGED_CRITERION_PLACEHOLDER = (
+    "AI could not summarize this criterion because it was not part of the compiled DARs — "
+    "please type your supervisory comment."
+)
 
 # Candidate models ranked by speed, quota efficiency, and availability
 CANDIDATE_MODELS = [
@@ -16,6 +21,480 @@ CANDIDATE_MODELS = [
     "gemini-3.1-flash-lite-preview",
     "gemini-3.1-flash-lite",
 ]
+
+
+def _infer_criterion_ai_source(criterion: Dict[str, Any]) -> str:
+    """
+    Resolve which evidence stream informs a criterion's AI-drafted comment.
+    Supports explicit `ai_source` set in the Evaluation Form Editor
+    ('dar_tasks', 'attendance_dtr', 'manual', 'auto') and automatically infers
+    the safest source for custom/legacy criteria when 'auto' or omitted.
+    """
+    explicit = str(criterion.get("ai_source") or "").strip().lower()
+    if explicit in ("dar_tasks", "attendance_dtr", "manual"):
+        return explicit
+
+    combined = " ".join(
+        [
+            str(criterion.get("id") or ""),
+            str(criterion.get("title") or ""),
+            str(criterion.get("description") or ""),
+        ]
+    ).lower()
+
+    if any(
+        kw in combined
+        for kw in (
+            "attendance",
+            "punctuality",
+            "tardiness",
+            "dtr",
+            "report to work",
+            "reports to work",
+            "work schedule",
+            "breaks",
+        )
+    ):
+        return "attendance_dtr"
+
+    if any(
+        kw in combined
+        for kw in (
+            "attitude",
+            "cooperation",
+            "courtesy",
+            "interpersonal",
+            "teamwork",
+            "demeanor",
+            "behavior",
+            "conduct",
+            "ethics",
+            "morale",
+            "peer",
+            "positive attitude",
+        )
+    ):
+        return "manual"
+
+    return "dar_tasks"
+
+
+def build_six_month_dar_digest(
+    dars: List[Any],
+    today: Optional[date] = None,
+) -> Dict[str, Any]:
+    """
+    Aggregates up to 6 months (183 days) of Daily Accomplishment Reports into a
+    structured month-by-month digest so the entire 6-month contract period is
+    represented fairly without dropping earlier months.
+    """
+    ref_today = today or datetime.utcnow().date()
+    cutoff_date = ref_today - timedelta(days=183)
+
+    in_window = [d for d in dars if getattr(d, "log_date", None) and d.log_date >= cutoff_date]
+    used_all_fallback = False
+    selected_dars = in_window
+    if not selected_dars and dars:
+        selected_dars = list(dars)
+        used_all_fallback = True
+
+    monthly_buckets: Dict[str, Dict[str, Any]] = {}
+    total_tasks = 0
+    total_hours = 0.0
+    distinct_dates = set()
+    category_counts: Dict[str, int] = {}
+
+    # Sort ascending by log_date so chronological progression across the 6 months is clear
+    sorted_dars = sorted(
+        selected_dars,
+        key=lambda d: getattr(d, "log_date", date.min) or date.min,
+    )
+
+    for d in sorted_dars:
+        log_date = getattr(d, "log_date", None)
+        if not log_date:
+            continue
+        distinct_dates.add(log_date)
+        ym_key = log_date.strftime("%Y-%m")
+        month_label = log_date.strftime("%b %Y")
+        bucket = monthly_buckets.setdefault(
+            ym_key,
+            {
+                "month_key": ym_key,
+                "month_label": month_label,
+                "days": set(),
+                "task_count": 0,
+                "hours": 0.0,
+                "categories": {},
+                "highlights": [],
+                "_seen_highlights": set(),
+            },
+        )
+        bucket["days"].add(log_date)
+
+        raw_tasks = getattr(d, "tasks", None) or []
+        if isinstance(raw_tasks, list):
+            for t in raw_tasks:
+                if not isinstance(t, dict):
+                    continue
+                total_tasks += 1
+                hrs = float(t.get("hours") or 8.0)
+                total_hours += hrs
+                title = (t.get("title") or t.get("job_description") or "Assigned Duty").strip()
+                work = (t.get("workAccomplished") or t.get("work_accomplished") or "").strip()
+                cat = (t.get("category") or title or "General Support").strip()
+                qty = (t.get("quantity") or "").strip()
+
+                bucket["task_count"] += 1
+                bucket["hours"] += hrs
+                bucket["categories"][cat] = bucket["categories"].get(cat, 0) + 1
+                category_counts[cat] = category_counts.get(cat, 0) + 1
+
+                summary_piece = work if work else title
+                if title and work and title.lower() not in work.lower():
+                    summary_piece = f"{title} — {work}"
+                if qty and qty.lower() not in summary_piece.lower():
+                    summary_piece = f"{summary_piece} ({qty})"
+                summary_piece = summary_piece[:160]
+                norm = summary_piece.lower()
+                if norm and norm not in bucket["_seen_highlights"] and len(bucket["highlights"]) < 5:
+                    bucket["_seen_highlights"].add(norm)
+                    bucket["highlights"].append(summary_piece)
+
+    months_output = []
+    for ym_key in sorted(monthly_buckets.keys()):
+        b = monthly_buckets[ym_key]
+        top_cats = [
+            c for c, _ in sorted(b["categories"].items(), key=lambda x: x[1], reverse=True)[:3]
+        ]
+        months_output.append(
+            {
+                "month_key": b["month_key"],
+                "month_label": b["month_label"],
+                "active_days": len(b["days"]),
+                "task_count": b["task_count"],
+                "hours": round(b["hours"], 1),
+                "top_categories": top_cats,
+                "highlights": b["highlights"],
+            }
+        )
+
+    top_overall_categories = [
+        c for c, _ in sorted(category_counts.items(), key=lambda x: x[1], reverse=True)[:5]
+    ]
+
+    span_label = (
+        f"{months_output[0]['month_label']} to {months_output[-1]['month_label']}"
+        if len(months_output) >= 2
+        else (months_output[0]["month_label"] if len(months_output) == 1 else "No logged months")
+    )
+
+    return {
+        "window_days": 183,
+        "used_all_fallback": used_all_fallback,
+        "months_covered": len(months_output),
+        "span_label": span_label,
+        "total_dar_days": len(distinct_dates),
+        "total_tasks": total_tasks,
+        "total_hours": round(total_hours, 1),
+        "top_categories": top_overall_categories,
+        "months": months_output,
+    }
+
+
+def _build_attendance_criterion_comment(
+    employee_name: str,
+    attendance_stats: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Deterministic factual Attendance/DTR summary grounded in 6-month attendance logs."""
+    if not attendance_stats:
+        return {
+            "comment": "",
+            "status": "no_dar_data",
+            "placeholder": UNLOGGED_CRITERION_PLACEHOLDER,
+            "source": "no_attendance_data",
+        }
+
+    days_logged = int(attendance_stats.get("total_days_logged") or 0)
+    punctuality_rate = attendance_stats.get("punctuality_rate", 100)
+    late_days = int(attendance_stats.get("late_days") or 0)
+    approved_leave = int(attendance_stats.get("approved_leave_days") or 0)
+    ob_days = int(attendance_stats.get("ob_days") or 0)
+
+    if days_logged == 0 and approved_leave == 0 and ob_days == 0:
+        return {
+            "comment": "",
+            "status": "no_dar_data",
+            "placeholder": UNLOGGED_CRITERION_PLACEHOLDER,
+            "source": "no_attendance_data",
+        }
+
+    parts = []
+    if days_logged > 0:
+        late_phrase = (
+            "with zero late arrivals recorded"
+            if late_days == 0
+            else f"with {late_days} recorded late arrival(s)"
+        )
+        parts.append(
+            f"Logged {days_logged} attendance day(s) over the review period with a "
+            f"{punctuality_rate}% on-time arrival rate ({late_phrase})."
+        )
+    if approved_leave > 0 or ob_days > 0:
+        excused = []
+        if approved_leave > 0:
+            excused.append(f"{approved_leave} supervisor-approved leave day(s)")
+        if ob_days > 0:
+            excused.append(f"{ob_days} official business day(s)")
+        parts.append(f"Recorded {' and '.join(excused)} with proper prior notice.")
+
+    return {
+        "comment": " ".join(parts).strip(),
+        "status": "generated",
+        "placeholder": None,
+        "source": "attendance_dtr",
+    }
+
+
+def _build_fallback_dar_criterion_comment(
+    criterion: Dict[str, Any],
+    employee_name: str,
+    department_name: str,
+    monthly_digest: Dict[str, Any],
+) -> str:
+    """Criterion-specific deterministic fallback grounded strictly in the 6-month DAR digest."""
+    cid = str(criterion.get("id") or "").lower()
+    title = str(criterion.get("title") or "Criterion").strip()
+    total_tasks = monthly_digest.get("total_tasks", 0)
+    total_days = monthly_digest.get("total_dar_days", 0)
+    span_label = monthly_digest.get("span_label", "the rating period")
+    months_covered = monthly_digest.get("months_covered", 0)
+    top_cats = monthly_digest.get("top_categories") or []
+    cats_text = ", ".join(top_cats[:3]) if top_cats else f"{department_name} operational duties"
+
+    sample_highlights = []
+    for m in monthly_digest.get("months", []):
+        for h in m.get("highlights", []):
+            if h not in sample_highlights:
+                sample_highlights.append(h)
+            if len(sample_highlights) >= 2:
+                break
+        if len(sample_highlights) >= 2:
+            break
+    highlight_clause = (
+        f" Key logged outputs include {'; '.join(sample_highlights)}."
+        if sample_highlights
+        else ""
+    )
+
+    if "knowledge" in cid or "knowledge" in title.lower():
+        return (
+            f"Demonstrated solid functional command of assigned duties across {months_covered} logged month(s) "
+            f"({span_label}), completing {total_tasks} documented task(s) primarily in {cats_text}.{highlight_clause}"
+        )
+    if "quality" in cid or "quality" in title.lower():
+        return (
+            f"Maintained consistent work quality across {total_tasks} verified DAR deliverables spanning {total_days} "
+            f"reporting day(s) ({span_label}), documenting tangible outputs in {cats_text}.{highlight_clause}"
+        )
+    if "initiative" in cid or "initiative" in title.lower():
+        return (
+            f"Demonstrated proactive engagement across {months_covered} month(s) ({span_label}) by executing "
+            f"{total_tasks} documented task(s) covering {cats_text} in support of {department_name} operations."
+        )
+    if "dependab" in cid or "dependab" in title.lower():
+        return (
+            f"Consistently fulfilled assigned responsibilities across {total_days} active DAR reporting day(s) "
+            f"({span_label}), reliably delivering {total_tasks} logged output(s) in {cats_text}."
+        )
+    return (
+        f"Based on {total_tasks} compiled DAR task(s) across {total_days} reporting day(s) ({span_label}), "
+        f"{employee_name} demonstrated relevant performance under {title} through documented outputs in {cats_text}."
+    )
+
+
+def generate_criterion_comments(
+    employee_name: str,
+    department_name: str,
+    position: str,
+    period: str,
+    criteria: List[Dict[str, Any]],
+    monthly_digest: Dict[str, Any],
+    attendance_stats: Optional[Dict[str, Any]] = None,
+    target_criterion_id: Optional[str] = None,
+) -> Dict[str, Dict[str, Any]]:
+    """
+    Drafts editable per-criterion 'Comments:' grounded in 6 months of DARs and attendance records
+    for any active EvaluationTemplate criteria array (including custom HR-edited criteria).
+    Never fabricates comments for interpersonal/unlogged criteria — leaves them blank with placeholder.
+    """
+    results: Dict[str, Dict[str, Any]] = {}
+    dar_criteria_to_draft: List[Dict[str, Any]] = []
+
+    selected_criteria = [
+        c for c in criteria
+        if isinstance(c, dict) and c.get("id") and (not target_criterion_id or c.get("id") == target_criterion_id)
+    ]
+
+    for c in selected_criteria:
+        cid = str(c["id"])
+        source = _infer_criterion_ai_source(c)
+
+        if source == "manual":
+            results[cid] = {
+                "comment": "",
+                "status": "not_in_dar",
+                "placeholder": UNLOGGED_CRITERION_PLACEHOLDER,
+                "source": "manual_required",
+            }
+        elif source == "attendance_dtr":
+            results[cid] = _build_attendance_criterion_comment(employee_name, attendance_stats)
+        else:
+            if monthly_digest.get("total_tasks", 0) == 0:
+                results[cid] = {
+                    "comment": "",
+                    "status": "no_dar_data",
+                    "placeholder": UNLOGGED_CRITERION_PLACEHOLDER,
+                    "source": "no_dar_data",
+                }
+            else:
+                dar_criteria_to_draft.append(c)
+
+    if not dar_criteria_to_draft:
+        return results
+
+    api_key = settings.GEMINI_API_KEY.strip() if settings.GEMINI_API_KEY else ""
+    if api_key:
+        # Build concise 6-month chronological digest text
+        month_lines = []
+        for m in monthly_digest.get("months", []):
+            cats = ", ".join(m.get("top_categories") or []) or "General"
+            hl = " | ".join(m.get("highlights") or []) or "Standard logged tasks"
+            month_lines.append(
+                f"- {m['month_label']}: {m['task_count']} tasks across {m['active_days']} day(s) "
+                f"({m['hours']} hrs) | Focus: {cats} | Deliverables: {hl}"
+            )
+        digest_text = "\n".join(month_lines)
+
+        criteria_spec = [
+            {
+                "id": str(c["id"]),
+                "title": str(c.get("title") or c["id"]),
+                "description": str(c.get("description") or ""),
+            }
+            for c in dar_criteria_to_draft
+        ]
+
+        prompt = f"""
+You are an evaluation assistant for Eastern Visayas State University (EVSU) helping a Department Head draft the "Comments:" line inside each criterion box of the official Employee Performance Rating form.
+
+Employee: {employee_name} ({position or 'COS Personnel'})
+Department: {department_name}
+Evaluation Period: {period}
+6-Month Compiled DAR Overview: {monthly_digest['total_tasks']} total tasks across {monthly_digest['total_dar_days']} reporting day(s), spanning {monthly_digest['span_label']}.
+
+Month-by-Month 6-Month DAR Digest:
+{digest_text}
+
+Criteria to Summarize (JSON list):
+{json.dumps(criteria_spec, ensure_ascii=False)}
+
+Strict Rules:
+1. For EACH criterion in the list above, write a concise 1 to 2 sentence formal, objective supervisory comment summarizing the employee's 6-month DAR performance specifically through the lens of that criterion's title and description.
+2. Reference actual work patterns, recurring duties, or concrete deliverables from the 6-month digest above. Make each criterion's comment distinct and directly relevant to that criterion (do not repeat the exact same sentence across criteria).
+3. NEVER invent facts, metrics, or interpersonal observations not supported by the DAR digest. If a criterion asks about something completely absent from the compiled DARs (e.g., personal demeanor, peer cooperation, or an unrelated specialty with zero matching tasks), set "supported": false and "comment": "".
+4. Do NOT mention GPS, geotagging, or campus presence tracking.
+
+Return strictly valid JSON with NO markdown formatting and NO backticks:
+{{
+  "comments": {{
+    "<criterion_id>": {{
+      "supported": true,
+      "comment": "1-2 formal objective sentences..."
+    }}
+  }}
+}}
+"""
+        payload = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "temperature": 0.2,
+            },
+        }
+        encoded_payload = json.dumps(payload).encode("utf-8")
+
+        for model_name in CANDIDATE_MODELS:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+            req = urllib.request.Request(
+                url,
+                data=encoded_payload,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    result_raw = json.loads(resp.read().decode("utf-8"))
+                    text_content = result_raw["candidates"][0]["content"]["parts"][0]["text"].strip()
+                    parsed = json.loads(text_content)
+                    comment_map = parsed.get("comments") if isinstance(parsed, dict) else None
+                    if isinstance(comment_map, dict):
+                        for c in dar_criteria_to_draft:
+                            cid = str(c["id"])
+                            entry = comment_map.get(cid)
+                            if isinstance(entry, dict):
+                                supported = entry.get("supported", True)
+                                text_val = str(entry.get("comment") or "").strip()
+                                if supported and text_val:
+                                    results[cid] = {
+                                        "comment": text_val,
+                                        "status": "generated",
+                                        "placeholder": None,
+                                        "source": f"gemini_{model_name}",
+                                    }
+                                else:
+                                    results[cid] = {
+                                        "comment": "",
+                                        "status": "not_in_dar",
+                                        "placeholder": UNLOGGED_CRITERION_PLACEHOLDER,
+                                        "source": f"gemini_{model_name}_not_in_dar",
+                                    }
+                            elif isinstance(entry, str) and entry.strip():
+                                results[cid] = {
+                                    "comment": entry.strip(),
+                                    "status": "generated",
+                                    "placeholder": None,
+                                    "source": f"gemini_{model_name}",
+                                }
+                        # Ensure every requested DAR criterion got an entry
+                        if all(str(c["id"]) in results for c in dar_criteria_to_draft):
+                            logger.info(
+                                f"Generated per-criterion AI comments via {model_name} for {employee_name} "
+                                f"({len(dar_criteria_to_draft)} DAR criteria)."
+                            )
+                            return results
+            except urllib.error.HTTPError as e:
+                err_body = e.read().decode("utf-8", errors="ignore")[:200]
+                logger.warning(f"Gemini criterion comments model {model_name} HTTP {e.code}: {err_body}")
+                continue
+            except Exception as e:
+                logger.warning(f"Gemini criterion comments failed for {model_name}: {e}")
+                continue
+
+    # Deterministic fallback for any DAR criteria not populated by Gemini
+    for c in dar_criteria_to_draft:
+        cid = str(c["id"])
+        if cid not in results:
+            results[cid] = {
+                "comment": _build_fallback_dar_criterion_comment(
+                    c, employee_name, department_name, monthly_digest
+                ),
+                "status": "generated",
+                "placeholder": None,
+                "source": "deterministic_dar_digest",
+            }
+
+    return results
 
 
 def generate_fallback_synthesis(

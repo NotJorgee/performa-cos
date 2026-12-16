@@ -15,17 +15,16 @@ import {
   Clock,
   Calendar,
 } from 'lucide-react';
-import {
-  verifyCoordinatesAgainstCampuses,
-  saveCampusGeofences,
-  getCampusGeofences,
-  DEFAULT_MAIN_POLYGON,
-} from '../../utils/campusGeofence';
-import { applyStyle2GeotagWatermark } from '../../utils/geotagWatermark';
+import { computeImageHash } from '../../utils/geotagWatermark';
 import { api } from '../../services/api';
 import Toast from '../common/Toast';
 import PredictiveTextarea from '../common/PredictiveTextarea';
 import { getCachedData, setCachedData } from '../../utils/swrCache';
+
+function getTodayPhtIsoDate() {
+  const pht = new Date(Date.now() + 8 * 60 * 60 * 1000);
+  return pht.toISOString().slice(0, 10);
+}
 
 export default function DailyReporting({
   onBack = null,
@@ -33,7 +32,6 @@ export default function DailyReporting({
   onSubmitDar = () => {},
   currentUser = null,
 }) {
-  const [campuses, setCampuses] = useState(() => getCampusGeofences());
   const cacheKeyToday = 'emp_attendance_today';
   const [attendanceStatus, setAttendanceStatus] = useState(() => getCachedData(cacheKeyToday));
   const [isCheckingAttendance, setIsCheckingAttendance] = useState(!attendanceStatus);
@@ -44,8 +42,7 @@ export default function DailyReporting({
   const [photoPreview, setPhotoPreview] = useState(null);
   const [photoFile, setPhotoFile] = useState(null);
   const [photoHash, setPhotoHash] = useState(null);
-  const [geotagMeta, setGeotagMeta] = useState(null);
-  const [isGeotagging, setIsGeotagging] = useState(false);
+  const [isProcessingPhoto, setIsProcessingPhoto] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [geoError, setGeoError] = useState(null);
   const [successToast, setSuccessToast] = useState(null);
@@ -55,7 +52,6 @@ export default function DailyReporting({
   const cameraInputRef = useRef(null);
   const galleryInputRef = useRef(null);
 
-  // Active user details for tamper-proof watermark stamp
   const activeUser = currentUser || (() => {
     try {
       const stored = localStorage.getItem('user');
@@ -64,45 +60,12 @@ export default function DailyReporting({
       return null;
     }
   })() || {
-    fullName: 'Jorge Mikhael Gubantes',
+    fullName: 'COS Employee',
     role: 'COS Employee',
     department: 'Computer Studies Department',
   };
 
-  // Sync active campus geofences from backend database on mount
-  useEffect(() => {
-    let isMounted = true;
-    async function fetchCampuses() {
-      try {
-        if (api?.geofences?.list) {
-          const remoteCampuses = await api.geofences.list();
-          if (isMounted && Array.isArray(remoteCampuses) && remoteCampuses.length > 0) {
-            const normalized = remoteCampuses.map((c) => ({
-              ...c,
-              shortName: c.short_name || c.shortName || c.name,
-              locationNote: c.location_note || c.locationNote || '',
-              radiusM: Number(c.radius_meters || c.radiusM || 500),
-              boundaryType: c.boundary_type || c.boundaryType || 'radius',
-              polygonCoords: c.polygon_coords || c.polygonCoords || c.polygon || DEFAULT_MAIN_POLYGON,
-              polygon: c.polygon_coords || c.polygonCoords || c.polygon || DEFAULT_MAIN_POLYGON,
-              enforceGeofence: c.enforce_geofence !== undefined ? c.enforce_geofence : true,
-              isPrimary: !!c.is_primary,
-            }));
-            setCampuses(normalized);
-            saveCampusGeofences(normalized);
-          }
-        }
-      } catch (err) {
-        console.warn('Could not sync latest geofence sites from backend:', err.message);
-      }
-    }
-    fetchCampuses();
-    return () => {
-      isMounted = false;
-    };
-  }, []);
-
-  // Verify today's attendance punch status (DAR gate requirement)
+  // Verify active contract status on mount (geofencing & clock-in gate removed)
   useEffect(() => {
     let isMounted = true;
     async function checkAttendanceStatus() {
@@ -115,7 +78,7 @@ export default function DailyReporting({
           }
         }
       } catch (err) {
-        console.warn('Could not verify attendance status for DAR gate:', err.message);
+        console.warn('Could not verify contract status for DAR gate:', err.message);
       } finally {
         if (isMounted) {
           setIsCheckingAttendance(false);
@@ -128,49 +91,16 @@ export default function DailyReporting({
     };
   }, []);
 
-  const isOfficialBusiness = Boolean(
-    attendanceStatus?.on_approved_leave &&
-    (attendanceStatus?.leave_type?.toLowerCase().includes('official business') ||
-     attendanceStatus?.leave_type?.toLowerCase().includes('ob'))
-  );
   const isContractLocked = Boolean(attendanceStatus && attendanceStatus.is_contract_active === false);
-  const hasClockedIn = Boolean(attendanceStatus?.has_timed_in);
-  const canAccessDar = !isContractLocked && (hasClockedIn || isOfficialBusiness);
+  const canAccessDar = !isContractLocked;
 
   /**
-   * Resilient GPS coordinate retriever.
-   * Tries high-accuracy GPS first (up to 7s), then falls back to standard Wi-Fi / cell triangulation.
-   */
-  const getCoordinatesWithFallback = () => {
-    return new Promise((resolve) => {
-      if (!navigator.geolocation) {
-        return resolve({ error: 'Geolocation is not supported by your device.' });
-      }
-
-      navigator.geolocation.getCurrentPosition(
-        (pos) => resolve({ coords: pos.coords }),
-        (firstErr) => {
-          // Fallback to low-accuracy / Wi-Fi triangulation for indoor mobile reception
-          navigator.geolocation.getCurrentPosition(
-            (pos) => resolve({ coords: pos.coords }),
-            (secondErr) => resolve({ error: secondErr.message || firstErr.message }),
-            { enableHighAccuracy: false, timeout: 6000, maximumAge: 30000 }
-          );
-        },
-        { enableHighAccuracy: true, timeout: 7000, maximumAge: 10000 }
-      );
-    });
-  };
-
-  /**
-   * Photo capture / selection handler with real-time GPS Geotag Watermarking
-   * and SHA-256 fingerprinting for duplicate detection.
+   * Photo capture / selection handler (GPS & geotagging removed; keeps SHA-256 duplicate hash).
    */
   const handlePhotoSelect = async (e) => {
     const rawFile = e.target.files?.[0];
     if (!rawFile) return;
 
-    // Reset file input values so selecting the same photo or clicking retake always triggers change
     if (cameraInputRef.current) {
       cameraInputRef.current.value = '';
     }
@@ -179,110 +109,40 @@ export default function DailyReporting({
     }
 
     setGeoError(null);
-    setIsGeotagging(true);
+    setIsProcessingPhoto(true);
     setIsSourcePickerOpen(false);
 
-    // 1. Immediately display instant local preview so the user sees the photo right away
     const localUrl = URL.createObjectURL(rawFile);
     setPhotoPreview(localUrl);
     setPhotoFile(rawFile);
 
     try {
-      // 2. Obtain GPS coordinates with indoor fallback
-      const gpsResult = await getCoordinatesWithFallback();
-
-      const primaryCampus = (campuses && campuses.find((c) => c.isPrimary || c.is_primary)) || (campuses && campuses[0]);
-      let latitude = primaryCampus ? Number(primaryCampus.latitude) : 11.010466;
-      let longitude = primaryCampus ? Number(primaryCampus.longitude) : 124.605469;
-      let accuracy = null;
-      let isGpsAvailable = false;
-
-      if (gpsResult.coords) {
-        latitude = gpsResult.coords.latitude;
-        longitude = gpsResult.coords.longitude;
-        accuracy = gpsResult.coords.accuracy;
-        isGpsAvailable = true;
-      }
-
-      // 3. Verify location against campus geofence perimeters (with mobile accuracy buffer)
-      const verification = isGpsAvailable
-        ? verifyCoordinatesAgainstCampuses(latitude, longitude, campuses, accuracy)
-        : { isValid: false, verifiedCampus: null, nearestCampus: null, nearestDistanceM: 0 };
-
-      const campusLabel = verification.verifiedCampus
-        ? verification.verifiedCampus.name
-        : verification.nearestCampus
-        ? verification.nearestCampus.name
-        : 'EVSU Ormoc — Main Campus';
-
-      // 4. Burn Style 2 Glassmorphism Corner Badge onto the image
-      const watermarked = await applyStyle2GeotagWatermark(rawFile, {
-        campusName: campusLabel,
-        latitude,
-        longitude,
-        accuracyM: accuracy,
-        employeeName: activeUser.fullName || activeUser.full_name || 'COS Personnel',
-        employeeRole: activeUser.role || 'COS Employee',
-        timestamp: new Date(),
-        isVerified: verification.isValid,
-      });
-
-      // Update state with watermarked image and verification metadata
-      setPhotoFile(watermarked.watermarkedFile);
-      setPhotoPreview(watermarked.watermarkedUrl);
-      setPhotoHash(watermarked.photoHash);
-      setGeotagMeta({
-        campusName: campusLabel,
-        latitude,
-        longitude,
-        accuracy,
-        hash: watermarked.photoHash,
-        isGeofenceValid: verification.isValid,
-        nearestDistanceM: verification.nearestDistanceM || 0,
-        nearestCampus: verification.nearestCampus,
-        isGpsAvailable,
-      });
-
-      if (!isGpsAvailable) {
-        setGeoError('GPS permission was not granted or signal timed out. Photo captured with unverified coordinates.');
-      } else if (!verification.isValid) {
-        const nearestKm = ((verification.nearestDistanceM || 0) / 1000).toFixed(1);
-        const nearestName = verification.nearestCampus?.shortName || 'campus';
-        setGeoError(
-          `Out of Campus Bounds: You are ~${nearestKm} km from ${nearestName}. Your photo and geotag badge have been stamped. Submission will be marked as "Pending Geofence Verification".`
-        );
-      }
-    } catch (stampErr) {
-      console.error('Failed to process photo geotag:', stampErr);
-      setGeoError('Error stamping geotag onto photo: ' + stampErr.message);
+      const hash = await computeImageHash(rawFile);
+      setPhotoHash(hash);
+    } catch (hashErr) {
+      console.warn('Photo hash computation fallback:', hashErr);
+      setPhotoHash(null);
     } finally {
-      setIsGeotagging(false);
+      setIsProcessingPhoto(false);
     }
   };
 
   /**
-   * Final DAR Submission Handler
+   * Final DAR Submission Handler (same-day PHT date-locked, location/hour unrestricted)
    */
   const handleFormSubmit = async (e) => {
     e.preventDefault();
     setGeoError(null);
 
     if (!photoFile || !photoPreview) {
-      setGeoError('Live photo evidence is strictly required for daily task logging.');
-      return;
-    }
-
-    if (!geotagMeta) {
-      setGeoError('Geotag verification metadata is missing. Please capture or retake a photo.');
+      setGeoError('Photo evidence is required for daily accomplishment reporting.');
       return;
     }
 
     setIsSubmitting(true);
 
     try {
-      const { latitude, longitude, campusName, hash, isGeofenceValid } = geotagMeta;
-
-      // 1. Upload the watermarked photo file to Supabase storage
+      // 1. Upload photo file to storage
       let uploadedPhotoUrl = photoPreview;
       try {
         const uploadRes = await api.uploads.uploadDarPhoto(photoFile);
@@ -293,29 +153,27 @@ export default function DailyReporting({
         console.warn('Storage upload warning:', upErr);
       }
 
-      // 2. Submit DAR with coordinates and SHA-256 photo hash (duplicate detection)
+      // 2. Submit DAR locked to today's PHT calendar date (no GPS/geofence fields)
+      const todayPht = getTodayPhtIsoDate();
       await api.dar.submit({
-        latitude,
-        longitude,
+        log_date: todayPht,
         job_description: jobDescription,
         work_accomplished: workAccomplished,
         quantity,
         remarks,
         photo_evidence_url: uploadedPhotoUrl,
-        photo_hash: hash,
+        photo_hash: photoHash,
       });
 
       const newEntry = {
         dateSubmitted: new Date().toLocaleString(),
+        logDate: todayPht,
         jobDescription,
         workAccomplished,
         quantity,
         remarks,
         photoEvidenceUrl: uploadedPhotoUrl,
-        photoHash: hash,
-        isGeofenceValid: !!isGeofenceValid,
-        campusSite: campusName,
-        coordinates: `${latitude.toFixed(4)}° N, ${longitude.toFixed(4)}° E`,
+        photoHash,
       };
 
       onSubmitDar(newEntry);
@@ -327,14 +185,8 @@ export default function DailyReporting({
       setPhotoPreview(null);
       setPhotoFile(null);
       setPhotoHash(null);
-      setGeotagMeta(null);
 
-      const statusNote = isGeofenceValid
-        ? `verified at ${campusName}`
-        : 'submitted as Pending Geofence Verification';
-      setSuccessToast(
-        `Daily Accomplishment Report ${statusNote} with tamper-proof geotag and submitted successfully!`
-      );
+      setSuccessToast('Daily Accomplishment Report submitted successfully for today!');
       setTimeout(() => setSuccessToast(null), 4500);
     } catch (err) {
       setIsSubmitting(false);
@@ -589,7 +441,7 @@ export default function DailyReporting({
               type="file"
               accept="image/*"
               capture="environment"
-              disabled={isGeotagging}
+              disabled={isProcessingPhoto}
               style={{ display: 'none' }}
               onChange={handlePhotoSelect}
             />
@@ -597,18 +449,18 @@ export default function DailyReporting({
               ref={galleryInputRef}
               type="file"
               accept="image/*"
-              disabled={isGeotagging}
+              disabled={isProcessingPhoto}
               style={{ display: 'none' }}
               onChange={handlePhotoSelect}
             />
 
-            {/* Photo Evidence with Interactive Viewfinder Dropzone & Style 2 Geotagging */}
+            {/* Photo Evidence Upload (Date-Locked Same-Day, No Geofence/Geotag) */}
             <div className="form-group" style={{ marginBottom: '20px' }}>
               <label style={{ display: 'block', marginBottom: '6px', fontWeight: 700 }}>
-                Live Photo Evidence <span style={{ color: 'var(--red-600)' }}>*</span>
+                Photo Evidence <span style={{ color: 'var(--red-600)' }}>*</span>
               </label>
               <p className="muted" style={{ fontSize: '12px', marginTop: 0, marginBottom: '12px' }}>
-                Capture live photo evidence of your completed task. Physical presence within campus grounds will be verified and stamped with an geotag badge.
+                Upload photo evidence of your completed task. You may submit from anywhere until 11:59 PM PHT today (past dates are locked).
               </p>
 
               {/* Viewfinder Field: State 1 (No photo yet) vs State 2 (Photo captured & displayed) */}
@@ -677,7 +529,7 @@ export default function DailyReporting({
                     Attach Photo Evidence
                   </div>
                   <div className="muted" style={{ fontSize: '12.5px', maxWidth: '420px', lineHeight: 1.45, marginBottom: '18px' }}>
-                    Take a live photo with your camera or select an existing photo from your gallery. Physical presence within campus grounds will be verified and stamped with an official geotag.
+                    Take a photo with your camera or choose an image from your gallery. Can be submitted outside campus and after work hours until 11:59 PM PHT today.
                   </div>
 
                   {/* Dual Action Buttons: Camera vs Gallery */}
@@ -692,8 +544,8 @@ export default function DailyReporting({
                   >
                     <button
                       type="button"
-                      disabled={isGeotagging}
-                      onClick={() => !isGeotagging && cameraInputRef.current?.click()}
+                      disabled={isProcessingPhoto}
+                      onClick={() => !isProcessingPhoto && cameraInputRef.current?.click()}
                       className="btn"
                       style={{
                         display: 'inline-flex',
@@ -706,7 +558,7 @@ export default function DailyReporting({
                         color: '#ffffff',
                         border: 'none',
                         borderRadius: '8px',
-                        cursor: isGeotagging ? 'not-allowed' : 'pointer',
+                        cursor: isProcessingPhoto ? 'not-allowed' : 'pointer',
                         boxShadow: '0 2px 6px rgba(122, 17, 40, 0.25)',
                       }}
                     >
@@ -715,8 +567,8 @@ export default function DailyReporting({
 
                     <button
                       type="button"
-                      disabled={isGeotagging}
-                      onClick={() => !isGeotagging && galleryInputRef.current?.click()}
+                      disabled={isProcessingPhoto}
+                      onClick={() => !isProcessingPhoto && galleryInputRef.current?.click()}
                       className="btn"
                       style={{
                         display: 'inline-flex',
@@ -729,7 +581,7 @@ export default function DailyReporting({
                         color: 'var(--ink-800, #1e293b)',
                         border: '1px solid var(--line, #cbd5e1)',
                         borderRadius: '8px',
-                        cursor: isGeotagging ? 'not-allowed' : 'pointer',
+                        cursor: isProcessingPhoto ? 'not-allowed' : 'pointer',
                         boxShadow: '0 1px 3px rgba(0, 0, 0, 0.08)',
                       }}
                     >
@@ -750,7 +602,7 @@ export default function DailyReporting({
                 >
                   {/* Photo Display Viewport (Clickable to inspect clarity) */}
                   <div
-                    onClick={() => !isGeotagging && setIsPreviewModalOpen(true)}
+                    onClick={() => !isProcessingPhoto && setIsPreviewModalOpen(true)}
                     style={{
                       position: 'relative',
                       textAlign: 'center',
@@ -759,7 +611,7 @@ export default function DailyReporting({
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      cursor: isGeotagging ? 'default' : 'pointer',
+                      cursor: isProcessingPhoto ? 'default' : 'pointer',
                     }}
                     title="Click or tap to inspect photo clarity"
                   >
@@ -774,8 +626,8 @@ export default function DailyReporting({
                       }}
                     />
 
-                    {/* Geotag Processing Overlay */}
-                    {isGeotagging && (
+                    {/* Processing Overlay */}
+                    {isProcessingPhoto && (
                       <div
                         style={{
                           position: 'absolute',
@@ -796,16 +648,13 @@ export default function DailyReporting({
                       >
                         <RefreshCw size={30} className="spin" style={{ color: '#38bdf8' }} />
                         <span style={{ fontWeight: 700, fontSize: '14.5px' }}>
-                          Reading GPS &amp; Stamping Geotag...
-                        </span>
-                        <span style={{ fontSize: '12px', color: '#94a3b8' }}>
-                          Please keep your browser active
+                          Preparing Photo Evidence...
                         </span>
                       </div>
                     )}
 
                     {/* Inspection Hint Pill */}
-                    {!isGeotagging && (
+                    {!isProcessingPhoto && (
                       <div
                         style={{
                           position: 'absolute',
@@ -830,8 +679,8 @@ export default function DailyReporting({
                       </div>
                     )}
 
-                    {/* Floating Retake Photo Button */}
-                    {!isGeotagging && (
+                    {/* Floating Replace Photo Button */}
+                    {!isProcessingPhoto && (
                       <button
                         type="button"
                         onClick={(e) => {
@@ -869,12 +718,12 @@ export default function DailyReporting({
                         }}
                       >
                         <RotateCcw size={14} />
-                        <span>Retake Photo</span>
+                        <span>Replace Photo</span>
                       </button>
                     )}
                   </div>
 
-                  {/* Geotag Verification Status Bar (Security-Hardened: Coordinates, Accuracy & Fingerprint Omitted) */}
+                  {/* Photo Attachment Status Bar */}
                   <div
                     style={{
                       backgroundColor: 'var(--surface-50, #f8fafc)',
@@ -884,67 +733,44 @@ export default function DailyReporting({
                       color: 'var(--ink-700, #33415c)',
                     }}
                   >
-                    {geotagMeta ? (
-                      <div
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                        gap: '8px',
+                      }}
+                    >
+                      <span
+                        className="badge badge-completed"
                         style={{
-                          display: 'flex',
+                          display: 'inline-flex',
                           alignItems: 'center',
-                          justifyContent: 'space-between',
-                          flexWrap: 'wrap',
-                          gap: '8px',
+                          gap: '5px',
+                          fontSize: '12px',
+                          padding: '5px 12px',
+                          fontWeight: 700,
                         }}
                       >
-                        {geotagMeta.isGeofenceValid ? (
-                          <span
-                            className="badge badge-completed"
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '5px',
-                              fontSize: '12px',
-                              padding: '5px 12px',
-                              fontWeight: 700,
-                            }}
-                          >
-                            <ShieldCheck size={14} /> Verified On-Campus ({geotagMeta.campusName})
-                          </span>
-                        ) : (
-                          <span
-                            className="badge badge-warning"
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '5px',
-                              fontSize: '12px',
-                              padding: '5px 12px',
-                              fontWeight: 700,
-                            }}
-                          >
-                            <AlertTriangle size={14} /> Out of Bounds (~
-                            {((geotagMeta.nearestDistanceM || 0) / 1000).toFixed(1)} km from campus)
-                          </span>
-                        )}
+                        <ShieldCheck size={14} /> Photo Attached (Same-Day PHT Date Locked)
+                      </span>
 
-                        <button
-                          type="button"
-                          onClick={() => setIsSourcePickerOpen(true)}
-                          className="btn btn-sm"
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '5px',
-                            padding: '4px 10px',
-                            fontSize: '12px',
-                          }}
-                        >
-                          <RotateCcw size={12} /> Retake
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="muted" style={{ fontSize: '12px' }}>
-                        Photo evidence captured. Verifying campus geofence and stamping geotag badge...
-                      </div>
-                    )}
+                      <button
+                        type="button"
+                        onClick={() => setIsSourcePickerOpen(true)}
+                        className="btn btn-sm"
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                          padding: '4px 10px',
+                          fontSize: '12px',
+                        }}
+                      >
+                        <RotateCcw size={12} /> Replace
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
@@ -953,7 +779,7 @@ export default function DailyReporting({
             <button
               type="submit"
               className="btn btn-primary btn-block"
-              disabled={isSubmitting || isGeotagging || !photoPreview}
+              disabled={isSubmitting || isProcessingPhoto || !photoPreview}
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -967,7 +793,7 @@ export default function DailyReporting({
             >
               {isSubmitting ? (
                 <>
-                  <MapPin size={16} /> Submitting Verified Accomplishment Report...
+                  <Check size={16} /> Submitting Daily Accomplishment Report...
                 </>
               ) : (
                 'Submit DAR'

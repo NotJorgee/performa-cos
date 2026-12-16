@@ -227,6 +227,7 @@ class EvaluationScoreSubmit(BaseModel):
     evaluator_role: str  # 'Immediate Supervisor' | 'Peer' | 'HRMO'
     raw_score: float
     dimension_scores: Optional[Any] = None
+    dimension_comments: Optional[Dict[str, str]] = None
     strengths: Optional[str] = None
     recommendations: Optional[str] = None
 
@@ -254,6 +255,7 @@ class EvaluationRecordOut(BaseModel):
     qualitative_strengths: Optional[str] = None
     qualitative_recommendations: Optional[str] = None
     dimension_scores: Optional[Any] = None
+    dimension_comments: Optional[Dict[str, str]] = None
     created_at: Optional[datetime.datetime] = None
 
     class Config:

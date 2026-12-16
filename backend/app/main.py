@@ -127,6 +127,12 @@ async def startup_event():
     except Exception as e:
         print(f"[startup] attendance_log presence columns migration check: {e}")
     try:
+        with engine.connect() as conn:
+            conn.execute(text("ALTER TABLE evaluation_record ADD COLUMN IF NOT EXISTS dimension_comments JSON;"))
+            conn.commit()
+    except Exception as e:
+        print(f"[startup] evaluation_record dimension_comments migration check: {e}")
+    try:
         ensure_buckets_exist()
     except Exception as e:
         print(f"[startup] Storage bucket check failed: {e}")
@@ -418,6 +424,15 @@ def submit_evaluation_score(
         ev.qualitative_recommendations = payload.recommendations
     if payload.dimension_scores:
         ev.dimension_scores = payload.dimension_scores
+    if payload.dimension_comments is not None:
+        cleaned_comments = {
+            str(k): str(v).strip()
+            for k, v in payload.dimension_comments.items()
+            if v is not None and str(v).strip()
+        }
+        ev.dimension_comments = cleaned_comments
+        if not payload.strengths and cleaned_comments:
+            ev.qualitative_strengths = " | ".join(cleaned_comments.values())[:2000]
 
     ev.is_fast_track_rejected = False
     ev.status = "Completed"
@@ -428,6 +443,7 @@ def submit_evaluation_score(
         "supervisor_score": ev.supervisor_score,
         "final_score": ev.final_score,
         "rating_label": ev.rating_label,
+        "dimension_comments": ev.dimension_comments,
         "status": ev.status,
     }
 
@@ -495,6 +511,15 @@ def submit_employee_evaluation_score(
         ev.qualitative_recommendations = payload.recommendations
     if payload.dimension_scores:
         ev.dimension_scores = payload.dimension_scores
+    if payload.dimension_comments is not None:
+        cleaned_comments = {
+            str(k): str(v).strip()
+            for k, v in payload.dimension_comments.items()
+            if v is not None and str(v).strip()
+        }
+        ev.dimension_comments = cleaned_comments
+        if not payload.strengths and cleaned_comments:
+            ev.qualitative_strengths = " | ".join(cleaned_comments.values())[:2000]
 
     ev.is_fast_track_rejected = False
     ev.status = "Completed"
@@ -506,6 +531,7 @@ def submit_employee_evaluation_score(
         "supervisor_score": ev.supervisor_score,
         "final_score": ev.final_score,
         "rating_label": ev.rating_label,
+        "dimension_comments": ev.dimension_comments,
         "status": ev.status,
     }
 

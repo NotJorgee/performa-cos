@@ -38,9 +38,9 @@ def submit_dar(
     current_user: models.UserAccount = Depends(get_current_user),
 ):
     """
-    Submits a Daily Accomplishment Report with multi-campus geofence verification.
-    Accepts both unified single task input or structured task list.
-    Requires employee to have timed in for today's shift or have approved Official Business.
+    Submits a Daily Accomplishment Report for the current PHT calendar date.
+    Location- and hour-unrestricted (geofencing & geotagging removed), while enforcing
+    active contract gating and strict same-day PHT date locking (until 11:59 PM PHT).
     """
     pht_now = datetime.datetime.utcnow() + datetime.timedelta(hours=8)
     today_date = pht_now.date()
@@ -53,78 +53,17 @@ def submit_dar(
             detail=contract_gate["reason"],
         )
 
-    # Verify that employee has recorded shift attendance time-in or has approved OB
-    attendance_log = (
-        db.query(models.AttendanceLog)
-        .filter(
-            models.AttendanceLog.user_id == current_user.id,
-            models.AttendanceLog.log_date == today_date,
-        )
-        .first()
-    )
-    approved_ob = (
-        db.query(models.LeaveRequest)
-        .filter(
-            models.LeaveRequest.user_id == current_user.id,
-            models.LeaveRequest.status == "APPROVED",
-            models.LeaveRequest.start_date <= today_date,
-            models.LeaveRequest.end_date >= today_date,
-            models.LeaveRequest.leave_type.ilike("%Official Business%"),
-        )
-        .first()
-    )
-    if not (attendance_log and attendance_log.time_in) and not approved_ob:
+    # 1. Strict Server-Side PHT Date Locking (same calendar day only; no backdating or future logging)
+    if report.log_date is not None and report.log_date != today_date:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Clock-in required: Please clock in first before submitting your Daily Accomplishment Report.",
+            detail=(
+                f"Date locked: Daily Accomplishment Reports can only be submitted for today "
+                f"({today_date.strftime('%B %d, %Y')} PHT). Past and future dates are locked."
+            ),
         )
 
-    is_valid_geofence = False
-    verified_campus = None
-
-    if report.latitude and report.longitude:
-        # Check against database-configured campus geofences
-        active_campuses = db.query(models.CampusGeofence).filter(models.CampusGeofence.enforce_geofence == True).all()
-        if active_campuses:
-            for campus in active_campuses:
-                from .geofence import is_point_in_polygon, distance_to_polygon_meters
-                if campus.boundary_type == "polygon" and campus.polygon_coords and len(campus.polygon_coords) >= 3:
-                    if is_point_in_polygon(report.latitude, report.longitude, campus.polygon_coords):
-                        is_valid_geofence = True
-                        verified_campus = campus.name
-                        break
-                    elif distance_to_polygon_meters(report.latitude, report.longitude, campus.polygon_coords) <= 50.0:
-                        is_valid_geofence = True
-                        verified_campus = campus.name
-                        break
-                else:
-                    dist = calculate_haversine_distance_meters(
-                        report.latitude, report.longitude,
-                        campus.latitude, campus.longitude,
-                    )
-                    if dist <= campus.radius_meters:
-                        is_valid_geofence = True
-                        verified_campus = campus.name
-                        break
-        else:
-            # Fallback to config settings
-            dist_main = calculate_haversine_distance_meters(
-                report.latitude, report.longitude,
-                settings.EVSU_MAIN_LATITUDE, settings.EVSU_MAIN_LONGITUDE,
-            )
-            dist_luna = calculate_haversine_distance_meters(
-                report.latitude, report.longitude,
-                settings.EVSU_LUNA_LATITUDE, settings.EVSU_LUNA_LONGITUDE,
-            )
-
-            if dist_main <= settings.EVSU_MAIN_RADIUS_METERS:
-                is_valid_geofence = True
-                verified_campus = "EVSU Ormoc — Main Campus"
-            elif dist_luna <= settings.EVSU_LUNA_RADIUS_METERS:
-                is_valid_geofence = True
-                verified_campus = "EVSU Ormoc — Luna Campus"
-
-    # Duplicate photo hash check (anti-spoofing / anti-replay)
+    # 2. Duplicate photo hash check (anti-replay)
     if report.photo_hash:
         existing = (
             db.query(models.DailyAccomplishmentReport)
@@ -159,17 +98,13 @@ def submit_dar(
 
     new_dar = models.DailyAccomplishmentReport(
         user_id=current_user.id,
-        log_date=report.log_date or datetime.date.today(),
-        status="Submitted" if is_valid_geofence else "Pending Geofence Verification",
-        is_geofence_verified=is_valid_geofence,
-        latitude=report.latitude,
-        longitude=report.longitude,
+        log_date=today_date,
+        status="Submitted",
+        is_geofence_verified=False,
+        latitude=None,
+        longitude=None,
         photo_hash=report.photo_hash,
-        remarks=(
-            f"[{verified_campus}] {report.remarks}"
-            if verified_campus and report.remarks
-            else (verified_campus or report.remarks)
-        ),
+        remarks=report.remarks,
         tasks=tasks_data,
     )
     db.add(new_dar)
