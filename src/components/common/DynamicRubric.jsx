@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { RefreshCw, AlertCircle } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import {
   getActiveEvaluationTemplate,
   fetchActiveTemplateFromApi,
@@ -549,11 +549,6 @@ export default function DynamicRubric({
           <tbody>
             {criteria.map((item, idx) => {
               const meta = aiCriterionMeta?.[item.id] || null;
-              const isManualOnly =
-                item.ai_source === 'manual' ||
-                meta?.source === 'manual_required' ||
-                meta?.status === 'not_in_dar' ||
-                meta?.status === 'no_dar_data';
               const isRowRegenerating =
                 aiLoading || aiRegeneratingId === '__all__' || aiRegeneratingId === item.id;
               const rowComment = comments[item.id] || '';
@@ -621,24 +616,6 @@ export default function DynamicRubric({
                         <span>
                           Comments: {!readOnly && <span style={{ color: 'var(--red-600)' }}>*</span>}
                         </span>
-                        {!readOnly && isManualOnly && !rowComment.trim() && (
-                          <span
-                            style={{
-                              fontSize: '10.5px',
-                              fontWeight: 700,
-                              color: '#b45309',
-                              background: '#fffbeb',
-                              border: '1px solid #fde68a',
-                              padding: '1px 6px',
-                              borderRadius: '999px',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '3px',
-                            }}
-                          >
-                            <AlertCircle size={10} /> Manual Input Required
-                          </span>
-                        )}
                       </label>
 
                       {!readOnly && onRegenerateAiComments && item.ai_source !== 'manual' && meta?.source !== 'manual_required' && (

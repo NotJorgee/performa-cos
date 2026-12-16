@@ -297,11 +297,6 @@ export default function IntentReview({
       }
       const nextMap = res?.criteria_comments || {};
       setAiCriterionMeta((prev) => ({ ...prev, ...nextMap }));
-      showToast(
-        criterionId
-          ? 'Regenerated AI summary for the selected criterion from 6-month DAR logs.'
-          : 'Regenerated AI summaries across all criteria from 6-month DAR logs.'
-      );
       return nextMap;
     } catch (err) {
       console.warn('Criterion AI regeneration error:', err.message);
