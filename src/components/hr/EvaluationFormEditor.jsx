@@ -455,10 +455,7 @@ export default function EvaluationFormEditor({
                 letterSpacing: '0.5px',
               }}
             >
-              Official Rating Scale (2, 4, 6, 8, 10)
-            </span>
-            <span className="muted" style={{ fontSize: '11.5px' }}>
-              Eastern Visayas State University – Ormoc Campus
+              Rating Scale (2, 4, 6, 8, 10)
             </span>
           </div>
           <div

@@ -1,11 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Sparkles, RefreshCw, AlertCircle } from 'lucide-react';
+import { RefreshCw, AlertCircle } from 'lucide-react';
 import {
   getActiveEvaluationTemplate,
   fetchActiveTemplateFromApi,
   UNLOGGED_CRITERION_PLACEHOLDER,
 } from '../../utils/evaluationTemplate';
-import PredictiveTextarea from './PredictiveTextarea';
 
 export { getActiveEvaluationTemplate };
 
@@ -426,7 +425,7 @@ export default function DynamicRubric({
         </div>
       </div>
 
-      {/* Official Rating Scale Reference Guide (2, 4, 6, 8, 10) */}
+      {/* Rating Scale Reference Guide (2, 4, 6, 8, 10) */}
       <div
         style={{
           marginBottom: '16px',
@@ -455,10 +454,7 @@ export default function DynamicRubric({
               letterSpacing: '0.5px',
             }}
           >
-            Official Rating Scale (2, 4, 6, 8, 10)
-          </span>
-          <span className="muted" style={{ fontSize: '11.5px' }}>
-            Eastern Visayas State University – Ormoc Campus · {template?.version || 'Form Series of 2026'}
+            Rating Scale (2, 4, 6, 8, 10)
           </span>
         </div>
         <div
@@ -533,56 +529,6 @@ export default function DynamicRubric({
         >
           <b>Anonymous Grading:</b> Your identity will be permanently stripped
           when your 20% peer score is recorded and printed.
-        </div>
-      )}
-
-      {/* AI 6-Month DAR Per-Criterion Comment Assistant Banner */}
-      {!readOnly && onRegenerateAiComments && (
-        <div
-          style={{
-            marginBottom: '16px',
-            padding: '10px 14px',
-            background: '#f8f5ff',
-            border: '1px solid #ddd6fe',
-            borderRadius: '8px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: '10px',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', color: '#4c1d95', flex: 1, minWidth: '240px' }}>
-            <Sparkles size={16} color="#6d28d9" style={{ flexShrink: 0 }} />
-            <div>
-              <b>AI 6-Month DAR Criterion Summaries:</b>{' '}
-              {aiLoading
-                ? 'Analyzing 6 months of compiled DARs and attendance logs to draft criterion comments...'
-                : digestMeta && digestMeta.total_tasks > 0
-                ? `Summarized ${digestMeta.total_tasks} logged task(s) across ${digestMeta.months_covered || 1} month(s) (${digestMeta.span_label || 'Active Term'}). Edit or overwrite any row freely.`
-                : 'Comments inside each criterion row can be auto-drafted from compiled DARs or entered manually.'}
-            </div>
-          </div>
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={aiLoading || Boolean(aiRegeneratingId)}
-            onClick={() => handleRegenerateClick(null)}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              background: '#ffffff',
-              borderColor: '#c4b5fd',
-              color: '#5b21b6',
-              fontWeight: 700,
-              fontSize: '12px',
-              cursor: aiLoading || aiRegeneratingId ? 'wait' : 'pointer',
-            }}
-          >
-            <RefreshCw size={13} className={aiLoading || aiRegeneratingId === '__all__' ? 'spin' : ''} />
-            {aiLoading || aiRegeneratingId === '__all__' ? 'Drafting AI Comments...' : 'Regenerate All AI Comments'}
-          </button>
         </div>
       )}
 
@@ -675,21 +621,6 @@ export default function DynamicRubric({
                         <span>
                           Comments: {!readOnly && <span style={{ color: 'var(--red-600)' }}>*</span>}
                         </span>
-                        {!readOnly && meta?.status === 'generated' && (
-                          <span
-                            style={{
-                              fontSize: '10.5px',
-                              fontWeight: 700,
-                              color: '#5b21b6',
-                              background: '#f3e8ff',
-                              border: '1px solid #ddd6fe',
-                              padding: '1px 6px',
-                              borderRadius: '999px',
-                            }}
-                          >
-                            {meta.source === 'attendance_dtr' ? 'AI Draft · 6-Mo DTR' : 'AI Draft · 6-Mo DAR'}
-                          </span>
-                        )}
                         {!readOnly && isManualOnly && !rowComment.trim() && (
                           <span
                             style={{
@@ -752,18 +683,20 @@ export default function DynamicRubric({
                         {rowComment || 'No per-criterion comment recorded.'}
                       </div>
                     ) : (
-                      <PredictiveTextarea
+                      <textarea
                         id={`criterion_comment_${item.id}`}
-                        rows={2}
+                        className="form-control"
+                        rows={3}
                         disabled={readOnly}
                         placeholder={isRowRegenerating ? 'Generating 6-month AI summary...' : rowPlaceholder}
                         value={rowComment}
                         onChange={(e) => handleCommentChange(item.id, e.target.value)}
-                        contextType="evaluation"
-                        fieldName={item.id}
-                        role={employeeJobTitle}
-                        dimensionScores={scores}
-                        itemContext={`Criterion: ${item.title} (${item.description}). Evaluator: ${evaluatorRole}.`}
+                        style={{
+                          width: '100%',
+                          fontSize: '13px',
+                          lineHeight: 1.5,
+                          resize: 'vertical',
+                        }}
                       />
                     )}
                   </div>
