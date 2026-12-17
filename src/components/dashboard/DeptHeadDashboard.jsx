@@ -245,19 +245,19 @@ export default function DeptHeadDashboard({
         <div
           className="card stat-card stat-card-clickable"
           onClick={() => onNavigate('department_attendance')}
-          title="Click to monitor subordinate arrival, verify daily accomplishment (DAR), and review requests"
+          title="Click to access attendance module, review requests, and view historical records"
         >
           <div className="stat-top">
-            <span className="stat-label">Presence &amp; Requests</span>
+            <span className="stat-label">Attendance &amp; Requests</span>
             <span className="stat-icon">
               <Clock size={18} />
             </span>
           </div>
           <div className="stat-value" style={{ fontSize: '22px' }}>
-            Campus Presence Map
+            Biometric DTR &amp; Requests
           </div>
           <div className="stat-sub" style={{ color: 'var(--brand-700)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-            <span>Live campus map, DAR &amp; requests</span>
+            <span>DTR module, approvals &amp; history</span>
             <ArrowRight size={14} />
           </div>
         </div>

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   LayoutDashboard,
-  MapPin,
+  Fingerprint,
   ShieldAlert,
   Database,
   User,
@@ -172,14 +172,14 @@ export default function AppLayout({
           </a>
 
 
-          {/* Institutional Campus Geofence Page (HR Only) */}
+          {/* Biometric DTR Import & Settings Page (HR Only — replaces retired Campus Geofence) */}
           {currentUser.role === 'HR Personnel' && (
             <a
               href="#campus-geofence"
               onClick={(e) => { e.preventDefault(); handleNavClick('campus_geofence'); }}
               className={`nav-item ${currentPath === 'campus_geofence' ? 'active' : ''}`}
             >
-              <span className="icon"><MapPin size={17} /></span> Campus Geofence
+              <span className="icon"><Fingerprint size={17} /></span> Biometric DTR
             </a>
           )}
 

@@ -16,7 +16,7 @@ import {
 import api from '../../services/api';
 import Toast from '../common/Toast';
 import HistoricalAttendanceRoster from '../common/HistoricalAttendanceRoster';
-import LivePresenceMapRoster from '../common/LivePresenceMapRoster';
+import BiometricPlaceholderPanel from '../common/BiometricPlaceholderPanel';
 import PredictiveTextarea from '../common/PredictiveTextarea';
 import PunchLocationModal from '../common/PunchLocationModal';
 import RequestTimelineFilterBar from '../common/RequestTimelineFilterBar';
@@ -168,17 +168,6 @@ export default function DepartmentAttendance({ currentUser, onBack = null, initi
     };
   }, []);
 
-  // Visible-only 15-second background sync while viewing the live map tab
-  useEffect(() => {
-    if (activeTab !== 'radar') return;
-    const timer = setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        loadRoster(true);
-      }
-    }, 15000);
-    return () => clearInterval(timer);
-  }, [activeTab, selectedDeptId]);
-
   // Handle Leave Review (Approve/Reject)
   const handleReviewLeave = async (action, e) => {
     if (e) e.preventDefault();
@@ -228,7 +217,7 @@ export default function DepartmentAttendance({ currentUser, onBack = null, initi
       <div className="flex-between" style={{ marginBottom: '22px' }}>
         <div>
           <h1 style={{ margin: '0 0 6px', display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <Users size={28} color="var(--brand-700)" /> Campus Presence Map
+            <Users size={28} color="var(--brand-700)" /> Attendance &amp; Requests
           </h1>
           {supervisedDepts.length > 1 && (
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '6px' }}>
@@ -285,7 +274,7 @@ export default function DepartmentAttendance({ currentUser, onBack = null, initi
             gap: '8px',
           }}
         >
-          <Clock size={16} /> Live Campus Presence Map
+          <Clock size={16} /> Biometric DTR Overview
         </button>
 
         <button
@@ -373,9 +362,11 @@ export default function DepartmentAttendance({ currentUser, onBack = null, initi
             </div>
           )}
 
-          <LivePresenceMapRoster
-            roster={rosterData?.roster || []}
-            loading={isLoading}
+          <BiometricPlaceholderPanel
+            title="Department Biometric DTR Overview"
+            subtitle="Live Campus Presence Map has been retired."
+            description="This panel is reserved for departmental Biometric DTR logs once biometric integration is implemented. Use Request Approvals and Historical Attendance Roster tabs to manage staff requests and past logs."
+            badgeText="Placeholder · Ready for Future Implementation"
           />
         </div>
       )}

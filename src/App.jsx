@@ -344,57 +344,7 @@ export default function App() {
     };
   }, [isAuthenticated, isInviteSignup, currentUser?.id, currentUser?.role, refreshNotifications]);
 
-  // Visible-tab 15-minute foreground presence keep-alive for COS web users (iOS / desktop).
-  // Placed before unauthenticated early returns so hook order stays invariant across login/logout.
-  useEffect(() => {
-    if (!isAuthenticated || isInviteSignup || currentUser?.role !== 'COS Employee' || !allowCosWeb) return;
-    if (typeof navigator === 'undefined' || !navigator.geolocation) return;
-
-    const PING_INTERVAL_MS = 15 * 60 * 1000;
-    let cancelled = false;
-
-    const runForegroundPing = async () => {
-      if (cancelled || document.visibilityState !== 'visible') return;
-      const nowMs = Date.now();
-      if (nowMs - lastForegroundPingAtRef.current < PING_INTERVAL_MS - 30000) return;
-
-      try {
-        const today = await api.attendance.getTodayStatus();
-        if (cancelled || today?.is_contract_active === false || !today?.monitoring_window?.is_active) {
-          return;
-        }
-        navigator.geolocation.getCurrentPosition(
-          async (pos) => {
-            if (cancelled) return;
-            try {
-              lastForegroundPingAtRef.current = Date.now();
-              await api.attendance.presencePing({
-                latitude: pos.coords.latitude,
-                longitude: pos.coords.longitude,
-                accuracy: pos.coords.accuracy,
-                source: 'auto',
-              });
-              window.dispatchEvent(new Event('performa:presence-updated'));
-            } catch {}
-          },
-          () => {},
-          { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
-        );
-      } catch {}
-    };
-
-    const timer = setInterval(runForegroundPing, PING_INTERVAL_MS);
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') runForegroundPing();
-    };
-    document.addEventListener('visibilitychange', onVisible);
-
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisible);
-    };
-  }, [isAuthenticated, isInviteSignup, currentUser?.role, allowCosWeb]);
+  // Foreground GPS presence keep-alive retired (replaced by upcoming Biometric DTR integration).
 
   const handleContinueCosWeb = () => {
     try {
@@ -761,7 +711,7 @@ export default function App() {
               currentUser={currentUser}
               onBack={() => navigateTo('employee_attendance')}
               onNavigate={navigateTo}
-              backLabel="Back to Campus Presence"
+              backLabel="Back to Attendance"
             />
           )}
         </>

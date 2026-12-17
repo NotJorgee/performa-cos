@@ -207,44 +207,29 @@ export default function EmployeeDashboard({
           </div>
         </div>
 
-        {/* Panel 2: Campus Presence & Leave/OB Requests */}
+        {/* Panel 2: Attendance & Leave/OB Requests */}
         <div
           className="card stat-card stat-card-clickable"
           onClick={() => onNavigate('employee_attendance')}
-          title="Verify campus presence, log Overtime/Weekend duty, or manage Leave & OB requests"
+          title="View attendance module or manage Leave & OB requests"
         >
           <div className="stat-top">
-            <span className="stat-label">Campus Presence</span>
+            <span className="stat-label">Attendance &amp; DTR</span>
             <span className="stat-icon"><CheckCircle2 size={18} color="var(--brand-700)" /></span>
           </div>
           <div
             className="stat-value"
             style={{
               fontSize: '20px',
-              color:
-                todayAttendance?.presence_state === 'on_campus'
-                  ? (todayAttendance?.signal_stale ? 'var(--amber-600)' : 'var(--green-700)')
-                  : todayAttendance?.has_timed_in
-                  ? 'var(--ink-700)'
-                  : 'var(--amber-600)',
+              color: todayAttendance?.on_approved_leave ? 'var(--green-700)' : 'var(--ink-800)',
             }}
           >
-            {todayAttendance ? (
-              todayAttendance.on_approved_leave
-                ? (todayAttendance.status || todayAttendance.leave_type)
-                : todayAttendance.presence_state === 'on_campus'
-                ? (todayAttendance.signal_stale ? 'Lost Signal' : `On Campus (${todayAttendance.time_in})`)
-                : todayAttendance.has_timed_out
-                ? `Left (${todayAttendance.time_out})`
-                : todayAttendance.has_timed_in
-                ? `Off Campus (${todayAttendance.time_in})`
-                : 'Awaiting Arrival'
-            ) : (
-              <span className="skeleton-shimmer" style={{ width: '130px', height: '20px' }} />
-            )}
+            {todayAttendance?.on_approved_leave
+              ? (todayAttendance.status || todayAttendance.leave_type)
+              : 'Biometric DTR'}
           </div>
           <div className="stat-sub" style={{ color: 'var(--brand-700)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-            <span>Presence Check &amp; Leave / OB</span>
+            <span>DTR module &amp; Leave / OB</span>
             <ArrowRight size={14} />
           </div>
         </div>

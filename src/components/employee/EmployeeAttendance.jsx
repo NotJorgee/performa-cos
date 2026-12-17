@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import api from '../../services/api';
 import Toast from '../common/Toast';
+import BiometricPlaceholderPanel from '../common/BiometricPlaceholderPanel';
 import AfterHoursModal from './AfterHoursModal';
 import PredictiveTextarea from '../common/PredictiveTextarea';
 import RequestTimelineFilterBar from '../common/RequestTimelineFilterBar';
@@ -430,7 +431,7 @@ export default function EmployeeAttendance({ currentUser, onBack = null, onNavig
               </>
             ) : (
               <>
-                <MapPin size={28} color="var(--brand-700)" /> Campus Presence Monitor
+                <Clock size={28} color="var(--brand-700)" /> Attendance &amp; Biometric DTR
               </>
             )}
           </h1>
@@ -442,7 +443,7 @@ export default function EmployeeAttendance({ currentUser, onBack = null, onNavig
             onClick={() => setActiveTab('dtr')}
             style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
           >
-            <ArrowLeft size={14} /> Back to Campus Presence
+            <ArrowLeft size={14} /> Back to Attendance
           </button>
         ) : (
           onBack && (
@@ -458,383 +459,17 @@ export default function EmployeeAttendance({ currentUser, onBack = null, onNavig
         )}
       </div>
 
-      {/* TAB 1: COMBINED DAILY TIME RECORD (DTR) & CAMPUS PUNCH */}
+      {/* TAB 1: BIOMETRIC DTR PLACEHOLDER (Campus Presence Retired) */}
       {activeTab === 'dtr' && (
         <div>
-          {/* Today's Campus Presence Card */}
-          {(() => {
-            const pState = todayData?.presence_state || 'not_detected';
-            const onLeave = Boolean(todayData?.on_approved_leave);
-            const monWin = todayData?.monitoring_window;
-            const winLabel = monWin?.window_label || todayData?.shift?.monitor_window || '7:45 AM – 5:30 PM';
-            const monActive = Boolean(monWin?.is_active);
-            const dutyMode = (todayData?.duty_mode || monWin?.duty_mode || '').toUpperCase();
-            const isWeekendOrHoliday = Boolean(todayData?.is_weekend || todayData?.is_work_suspended);
-            const hasExtendedDuty = dutyMode === 'OVERTIME' || dutyMode === 'WEEKEND_HOLIDAY';
-            const phtNow = new Date(Date.now() + 8 * 3600 * 1000);
-            const phtMins = phtNow.getUTCHours() * 60 + phtNow.getUTCMinutes();
-            const canLogOvertime =
-              todayData?.is_contract_active !== false &&
-              !isWeekendOrHoliday &&
-              !hasExtendedDuty &&
-              pState === 'on_campus' &&
-              phtMins >= 17 * 60 + 15;
-            const canLogWeekend =
-              todayData?.is_contract_active !== false &&
-              isWeekendOrHoliday &&
-              !hasExtendedDuty;
-
-            const displayBadge = onLeave
-              ? (todayData?.status || 'EXCUSED')
-              : pState === 'on_campus'
-              ? (todayData?.signal_stale ? 'LOST SIGNAL' : 'ON CAMPUS')
-              : pState === 'off_campus'
-              ? 'OFF CAMPUS'
-              : todayData?.is_work_suspended
-              ? (todayData?.status || 'HOLIDAY')
-              : 'NOT DETECTED';
-
-            const badgeClass =
-              displayBadge === 'ON CAMPUS'
-                ? 'badge-completed'
-                : displayBadge === 'LOST SIGNAL'
-                ? 'badge-archived'
-                : displayBadge === 'OFF CAMPUS'
-                ? 'badge-inactive'
-                : onLeave
-                ? 'badge-active'
-                : 'badge-pending';
-
-            return (
-              <div className="card" style={{ padding: '24px', marginBottom: '22px' }}>
-                <div className="flex-between" style={{ marginBottom: '16px', flexWrap: 'wrap', gap: '12px', alignItems: 'flex-start' }}>
-                  <div style={{ flex: '1 1 240px', minWidth: 0 }}>
-                    <h3 style={{ margin: '0 0 8px', fontSize: '19px', display: 'flex', alignItems: 'center', gap: '9px' }}>
-                      <MapPin size={22} color="var(--brand-700)" style={{ flexShrink: 0 }} />
-                      <span>Today's Campus Presence</span>
-                    </h3>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-                      <span style={{ fontSize: '16.5px', fontWeight: 700, color: 'var(--ink-900)' }}>
-                        {formattedDate}
-                      </span>
-                      <span style={{ color: 'var(--ink-300)', fontSize: '16px' }}>&bull;</span>
-                      <span style={{ fontSize: '15px', color: 'var(--ink-700)' }}>
-                        Server Time: <strong style={{ color: 'var(--brand-700)', fontFamily: 'monospace', fontSize: '18px', fontWeight: 800 }}>{formattedTime}</strong>
-                      </span>
-                    </div>
-                    <div style={{ marginTop: '6px', fontSize: '13px', color: 'var(--ink-600)' }}>
-                      Monitor Window:{' '}
-                      <strong style={{ color: monActive ? 'var(--green-700)' : 'var(--ink-800)' }}>
-                        {winLabel} PHT ({monActive ? 'Active · 15m foreground tab check' : 'Standby'})
-                      </strong>
-                    </div>
-                  </div>
-                  <span
-                    className={`badge ${badgeClass}`}
-                    style={{
-                      fontSize: '12.5px',
-                      padding: '5px 12px',
-                      fontWeight: 700,
-                      maxWidth: '100%',
-                      whiteSpace: 'normal',
-                      lineHeight: 1.35,
-                      textAlign: 'left',
-                    }}
-                  >
-                    {displayBadge}
-                  </span>
-                </div>
-
-                {/* Browser / iOS Foreground Note */}
-                <div
-                  style={{
-                    marginBottom: '16px',
-                    padding: '10px 14px',
-                    borderRadius: '10px',
-                    background: '#eff6ff',
-                    border: '1px solid #bfdbfe',
-                    fontSize: '12.5px',
-                    color: '#1e40af',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                  }}
-                >
-                  <ShieldCheck size={16} style={{ flexShrink: 0 }} />
-                  <span>
-                    Browser mode checks presence when you tap <strong>Verify Presence Now</strong> and sends a 15-minute keep-alive while this tab remains open on screen.
-                  </span>
-                </div>
-
-            {/* Contract Lock Notice (Pending / Not Started / Expired) */}
-            {todayData?.is_contract_active === false && (
-              <div
-                style={{
-                  marginBottom: '18px',
-                  padding: '14px 18px',
-                  background: todayData?.contract_state === 'EXPIRED' ? '#fef2f2' : '#fffbeb',
-                  border: `1px solid ${todayData?.contract_state === 'EXPIRED' ? '#fecaca' : '#fde68a'}`,
-                  borderRadius: '10px',
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: '12px',
-                }}
-              >
-                <AlertCircle
-                  size={20}
-                  color={todayData?.contract_state === 'EXPIRED' ? '#dc2626' : '#d97706'}
-                  style={{ flexShrink: 0, marginTop: '2px' }}
-                />
-                <div style={{ flex: 1 }}>
-                  <div
-                    style={{
-                      fontWeight: 700,
-                      fontSize: '14px',
-                      color: todayData?.contract_state === 'EXPIRED' ? '#991b1b' : '#92400e',
-                    }}
-                  >
-                    {todayData?.contract_state === 'EXPIRED'
-                      ? 'Contract Expired - Attendance Paused'
-                      : todayData?.contract_state === 'NOT_STARTED'
-                      ? 'Contract Term Has Not Started Yet'
-                      : 'Pending Contract Assignment - Attendance Locked'}
-                  </div>
-                  <div
-                    style={{
-                      fontSize: '12.5px',
-                      color: todayData?.contract_state === 'EXPIRED' ? '#b91c1c' : '#b45309',
-                      marginTop: '3px',
-                      lineHeight: 1.5,
-                    }}
-                  >
-                    {todayData?.contract_gate_message}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Institutional Holiday Notice */}
-            {todayData?.is_holiday && (
-              <div
-                style={{
-                  marginBottom: '18px',
-                  padding: '14px 18px',
-                  background: '#fffbeb',
-                  border: '1px solid #fde68a',
-                  borderRadius: '10px',
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: '12px',
-                }}
-              >
-                <AlertCircle size={20} color="#d97706" style={{ flexShrink: 0, marginTop: '2px' }} />
-                <div>
-                  <div style={{ fontWeight: 700, fontSize: '14px', color: '#92400e' }}>
-                    Official Holiday / Work Suspension: {todayData.holiday_name}
-                  </div>
-                  <div style={{ fontSize: '12.5px', color: '#b45309', marginTop: '2px' }}>
-                    {todayData.holiday_type?.replace(/_/g, ' ')} &bull; {todayData.holiday_description || 'Regular university office operations are suspended under CSC and SUC policies.'}
-                  </div>
-                  <div style={{ fontSize: '12px', color: '#78350f', marginTop: '4px' }}>
-                    Contract of Service personnel who do not report today are officially designated as <strong>Official Holiday</strong> (no absent penalty on Form 48). Personnel rendering scheduled emergency or institutional duty may log <strong>Weekend / Holiday Duty &amp; Photo</strong> below.
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Time In / Time Out Display */}
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-                gap: '16px',
-                padding: '16px',
-                borderRadius: '10px',
-                background: todayData?.has_timed_in ? 'var(--green-50)' : '#f8fafc',
-                border: todayData?.has_timed_in ? '1px solid var(--green-200)' : '1px solid var(--line)',
-                marginBottom: '18px',
-              }}
-            >
-              <div>
-                <div className="muted" style={{ fontSize: '11.5px', fontWeight: 700, letterSpacing: '0.04em' }}>ARRIVED</div>
-                <div style={{ fontSize: '20px', fontWeight: 700, color: 'var(--ink-900)', marginTop: '4px' }}>
-                  {todayData?.time_in || '—'}
-                </div>
-                {todayData?.is_early && (
-                  <div style={{ fontSize: '11.5px', color: 'var(--brand-700)', fontWeight: 600, marginTop: '2px' }}>
-                    Credited: {todayData.credited_time_in} (Early Arrival)
-                  </div>
-                )}
-                {todayData?.minutes_late > 0 && (
-                  <span style={{ fontSize: '11.5px', color: 'var(--red-600)', fontWeight: 600 }}>
-                    Late by {todayData.minutes_late} min(s)
-                  </span>
-                )}
-              </div>
-
-              <div>
-                <div className="muted" style={{ fontSize: '11.5px', fontWeight: 700, letterSpacing: '0.04em' }}>
-                  {todayData?.has_timed_out ? 'LEFT' : 'LAST SIGNAL'}
-                </div>
-                <div style={{ fontSize: '20px', fontWeight: 700, color: 'var(--ink-900)', marginTop: '4px' }}>
-                  {todayData?.has_timed_out ? (todayData?.time_out || '—') : (todayData?.last_seen_at || '—')}
-                </div>
-                {todayData?.has_timed_out && (
-                  <span style={{ fontSize: '11.5px', color: 'var(--ink-500)', fontWeight: 600 }}>
-                    Left EVSU campus
-                  </span>
-                )}
-                {todayData?.overtime_hours > 0 && (
-                  <span style={{ display: 'block', fontSize: '11.5px', color: 'var(--green-600)', fontWeight: 600 }}>
-                    Overtime / Extended Duty: {todayData.overtime_hours} hr(s)
-                  </span>
-                )}
-              </div>
-
-              <div>
-                <div className="muted" style={{ fontSize: '11.5px', fontWeight: 700, letterSpacing: '0.04em' }}>CAMPUS SITE</div>
-                <div style={{ fontSize: '18px', fontWeight: 700, color: 'var(--ink-900)', marginTop: '4px' }}>
-                  {todayData?.has_timed_in
-                    ? (todayData?.geofence_site || 'EVSU Campus Perimeter')
-                    : '—'}
-                </div>
-                <div className="muted" style={{ fontSize: '11.5px', marginTop: '2px' }}>
-                  {pState === 'off_campus'
-                    ? 'Off-campus GPS hidden (RA 10173)'
-                    : 'Supplementary presence radar (not biometric DTR)'}
-                </div>
-              </div>
-            </div>
-
-            {/* Primary Presence Verification & After-Hours / Weekend Buttons */}
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', marginTop: '16px' }}>
-              <button
-                type="button"
-                className="btn"
-                disabled={isPunching || todayData?.is_contract_active === false}
-                onClick={handleVerifyPresence}
-                style={{
-                  flex: '1 1 220px',
-                  padding: '13px 20px',
-                  fontWeight: 700,
-                  fontSize: '14px',
-                  background: todayData?.is_contract_active === false ? '#e2e8f0' : 'var(--brand-700)',
-                  color: todayData?.is_contract_active === false ? '#94a3b8' : '#ffffff',
-                  border: 'none',
-                  cursor: todayData?.is_contract_active === false ? 'not-allowed' : 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '8px',
-                  borderRadius: '10px',
-                }}
-              >
-                <MapPin size={16} />
-                {todayData?.is_contract_active === false
-                  ? (todayData?.contract_state === 'EXPIRED' ? 'Contract Expired' : 'Awaiting Contract')
-                  : punchAction === 'locating_in'
-                  ? 'Acquiring GPS...'
-                  : punchAction === 'saving_in'
-                  ? 'Verifying...'
-                  : 'Verify Presence Now'}
-              </button>
-
-              {canLogOvertime && (
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => setAfterHoursModalType('overtime')}
-                  style={{
-                    flex: '1 1 220px',
-                    padding: '13px 18px',
-                    fontWeight: 700,
-                    fontSize: '13.5px',
-                    background: '#fffbeb',
-                    color: '#b45309',
-                    border: '1.5px solid #fcd34d',
-                    cursor: 'pointer',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '8px',
-                    borderRadius: '10px',
-                  }}
-                >
-                  <Camera size={16} /> Working Overtime / Leaving?
-                </button>
-              )}
-
-              {canLogWeekend && (
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => setAfterHoursModalType('weekend_holiday')}
-                  style={{
-                    flex: '1 1 220px',
-                    padding: '13px 18px',
-                    fontWeight: 700,
-                    fontSize: '13.5px',
-                    background: '#fff',
-                    color: 'var(--brand-700)',
-                    border: '1.5px solid var(--brand-700)',
-                    cursor: 'pointer',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '8px',
-                    borderRadius: '10px',
-                  }}
-                >
-                  <Camera size={16} /> Log Weekend / Holiday Duty &amp; Photo
-                </button>
-              )}
-            </div>
-
-            {hasExtendedDuty && (todayData?.after_hours_reason || todayData?.evidence_photo_url) && (
-              <div
-                style={{
-                  marginTop: '14px',
-                  padding: '12px 14px',
-                  borderRadius: '10px',
-                  background: '#fffbeb',
-                  border: '1px solid #fde68a',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                  <strong style={{ fontSize: '12.5px', color: '#b45309' }}>
-                    {dutyMode === 'WEEKEND_HOLIDAY'
-                      ? 'Weekend / Holiday Duty Logged'
-                      : 'Overtime Duty Active (Ends on Exit)'}
-                  </strong>
-                  {todayData?.evidence_photo_url && (
-                    <button
-                      type="button"
-                      onClick={() => setEvidenceModalUrl(todayData.evidence_photo_url)}
-                      style={{
-                        background: 'none',
-                        border: 'none',
-                        padding: 0,
-                        color: '#1d4ed8',
-                        fontSize: '12px',
-                        fontWeight: 700,
-                        textDecoration: 'underline',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      View Photo
-                    </button>
-                  )}
-                </div>
-                {todayData?.after_hours_reason && (
-                  <div style={{ marginTop: '4px', fontSize: '12.5px', color: 'var(--ink-900)' }}>
-                    {todayData.after_hours_reason}
-                  </div>
-                )}
-              </div>
-            )}
+          <div style={{ marginBottom: '22px' }}>
+            <BiometricPlaceholderPanel
+              title="Biometric Daily Time Record (DTR)"
+              subtitle="Campus Presence tracking has been retired."
+              description="This section is reserved for your official EVSU Biometric DTR logs once HR biometric USB integration is enabled. You can continue filing Leave & Official Business requests or viewing existing Attendance Logs below."
+              badgeText="Placeholder · Ready for Future Implementation"
+            />
           </div>
-            );
-          })()}
           {/* Action Cards: Apply for Leave (Left) & Attendance Logs (Right) */}
           <div
             style={{

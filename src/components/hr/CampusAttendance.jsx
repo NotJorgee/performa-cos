@@ -19,7 +19,7 @@ import {
 import api from '../../services/api';
 import Toast from '../common/Toast';
 import HistoricalAttendanceRoster from '../common/HistoricalAttendanceRoster';
-import LivePresenceMapRoster from '../common/LivePresenceMapRoster';
+import BiometricPlaceholderPanel from '../common/BiometricPlaceholderPanel';
 import PunchLocationModal from '../common/PunchLocationModal';
 import RequestTimelineFilterBar from '../common/RequestTimelineFilterBar';
 import { getCachedData, setCachedData } from '../../utils/swrCache';
@@ -164,17 +164,6 @@ export default function CampusAttendance({ currentUser, onBack = null, initialTa
     };
   }, []);
 
-  // Visible-only 15-second background sync while viewing the live map tab
-  useEffect(() => {
-    if (activeTab !== 'overview') return;
-    const timer = setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        loadOverview(true);
-        loadCampusRoster(true);
-      }
-    }, 15000);
-    return () => clearInterval(timer);
-  }, [activeTab]);
   // Export DTR & Accomplishment Data (Excel .xlsx)
   const handleExportData = () => {
     if (!payrollPacket || !payrollPacket.records) return;
@@ -303,10 +292,10 @@ export default function CampusAttendance({ currentUser, onBack = null, initialTa
       <div className="flex-between" style={{ marginBottom: '22px' }}>
         <div>
           <h1 style={{ margin: '0 0 4px', display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <Building2 size={28} color="var(--brand-700)" /> Campus Presence Monitoring
+            <Building2 size={28} color="var(--brand-700)" /> Attendance &amp; Biometric DTR
           </h1>
           <div className="muted" style={{ fontSize: '12.5px' }}>
-            Supplementary work-hours presence radar across EVSU campuses (Does not replace official biometric DTR)
+            Institutional attendance module, university leave &amp; OB requests, and historical rosters
           </div>
         </div>
         {onBack && (
@@ -335,7 +324,7 @@ export default function CampusAttendance({ currentUser, onBack = null, initialTa
             gap: '8px',
           }}
         >
-          <Building2 size={16} /> Live Campus Presence Map
+          <Building2 size={16} /> Biometric DTR Overview
         </button>
 
         <button
@@ -411,14 +400,12 @@ export default function CampusAttendance({ currentUser, onBack = null, initialTa
             </div>
           )}
 
-          {/* Split-Panel Read-Only Map & Alphabetical Roster */}
-          <LivePresenceMapRoster
-            roster={rosterData?.roster || []}
-            loading={isLoadingRoster}
-            showDepartmentFilter={true}
-            departments={uniqueDepartments}
-            selectedDepartment={selectedDeptFilter}
-            onSelectDepartment={setSelectedDeptFilter}
+          {/* Placeholder for Upcoming Biometric DTR Integration (Campus Presence Retired) */}
+          <BiometricPlaceholderPanel
+            title="Campus Biometric DTR Overview"
+            subtitle="Live Campus Presence Map has been retired."
+            description="This tab is reserved for campus-wide Biometric DTR attendance summaries and imported punch logs once the HR biometric USB integration is implemented. Use University Requests Log and Historical Attendance Roster tabs for existing records."
+            badgeText="Placeholder · Ready for Future Implementation"
           />
         </div>
       )}

@@ -112,23 +112,23 @@ export default function HRDashboard({
           </div>
         </div>
 
-        {/* Panel 2: Campus Attendance */}
+        {/* Panel 2: Attendance & Biometric DTR */}
         <div
           className="card stat-card stat-card-clickable"
           onClick={() => onNavigate('campus_attendance')}
-          title="Click to view live campus attendance headcount, department roll call, and campus leaves"
+          title="Click to view attendance overview, university requests, and historical records"
         >
           <div className="stat-top">
-            <span className="stat-label">Campus Presence</span>
+            <span className="stat-label">Attendance &amp; DTR</span>
             <span className="stat-icon">
               <Building2 size={18} />
             </span>
           </div>
           <div className="stat-value" style={{ fontSize: '22px' }}>
-            Campus Presence Map
+            Biometric DTR &amp; Requests
           </div>
           <div className="stat-sub" style={{ color: 'var(--brand-700)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-            <span>Live campus map &amp; request log</span>
+            <span>DTR module &amp; request log</span>
             <ArrowRight size={14} />
           </div>
         </div>
