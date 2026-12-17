@@ -8,7 +8,6 @@ import {
   ArrowLeft,
   Calendar,
   ExternalLink,
-  ShieldCheck,
   RefreshCw,
 } from 'lucide-react';
 import { api } from '../../services/api';
@@ -458,12 +457,6 @@ export default function MonthlyReport({
                       )}
                     </td>
                     <td style={{ fontSize: '12.5px', color: 'var(--ink-700)' }}>
-                      {row.isGeofenceValid && (
-                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#15803d', fontWeight: 600, fontSize: '11.5px', marginBottom: '2px' }}>
-                          <ShieldCheck size={13} />
-                          <span>Geotag Verified</span>
-                        </div>
-                      )}
                       <div>{formatDarRemarks(row.remarks)}</div>
                     </td>
                   </tr>

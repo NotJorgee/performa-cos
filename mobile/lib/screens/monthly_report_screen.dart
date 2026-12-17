@@ -711,7 +711,6 @@ class _DarTile extends StatelessWidget {
             const SizedBox(height: 8),
             Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
               StatusBadge.tone(qty.isEmpty ? '1 task' : qty, 'dept'),
-              if (row['isGeofenceValid'] == true) StatusBadge.tone('Geotag Verified', 'completed', icon: Icons.verified_user),
             ]),
             if (cleanRemarks != '-') ...[
               const SizedBox(height: 6),
