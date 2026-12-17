@@ -76,6 +76,10 @@ class Settings(BaseSettings):
     EVSU_LONGITUDE: float = 124.605469
     GEOFENCE_RADIUS_METERS: float = 500.0
 
+    # Global Email Notification Kill-Switch (False mutes all renewal/workflow email notifications;
+    # transactional OTP password reset and registration invitation emails remain active)
+    EMAIL_NOTIFICATIONS_ENABLED: bool = False
+
     # SMTP Email Configuration
     SMTP_HOST: str = "smtp.gmail.com"
     SMTP_PORT: int = 587

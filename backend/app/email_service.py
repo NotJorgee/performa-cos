@@ -118,13 +118,20 @@ def _dispatch_resend(to: str, subject: str, html: str) -> bool:
         return False
 
 
-def _dispatch_email(to: str, subject: str, html: str) -> bool:
+def _dispatch_email(to: str, subject: str, html: str, is_notification: bool = True) -> bool:
     """
     Unified email dispatcher for PerformaCOS.
     1. Attempts Brevo HTTPS REST API (Port 443 - unblocked on Render, unrestricted recipient domains).
     2. Falls back to Resend HTTPS REST API (Port 443 - sandbox).
     3. Falls back to direct SMTP (Port 587/465 - local dev or unblocked servers).
     """
+    if is_notification and not settings.EMAIL_NOTIFICATIONS_ENABLED:
+        print(
+            f"[email_service] Email notifications disabled globally "
+            f"(EMAIL_NOTIFICATIONS_ENABLED=False). Suppressed '{subject}' to {to}."
+        )
+        return False
+
     if settings.BREVO_API_KEY:
         if _dispatch_brevo(to, subject, html):
             return True
@@ -155,7 +162,12 @@ def send_otp_email(to: str, otp_code: str, name: str = "") -> bool:
       <p style="color:#94a3b8;font-size:11px;margin:0;text-align:center;">EVSU Ormoc Campus · PerformaCOS Performance Evaluation System</p>
     </div>
     """
-    return _dispatch_email(to=to, subject="PerformaCOS — Your One-Time Password (OTP)", html=html)
+    return _dispatch_email(
+        to=to,
+        subject="PerformaCOS — Your One-Time Password (OTP)",
+        html=html,
+        is_notification=False,
+    )
 
 
 def send_invitation_email(to: str, token: str, role: str, invited_by: str = "HR Personnel") -> bool:
@@ -182,7 +194,12 @@ def send_invitation_email(to: str, token: str, role: str, invited_by: str = "HR 
       <p style="color:#94a3b8;font-size:11px;margin:0;text-align:center;">Eastern Visayas State University · Performance Management System</p>
     </div>
     """
-    return _dispatch_email(to=to, subject=f"PerformaCOS — Invitation to Register as {role_label}", html=html)
+    return _dispatch_email(
+        to=to,
+        subject=f"PerformaCOS — Invitation to Register as {role_label}",
+        html=html,
+        is_notification=False,
+    )
 
 
 def send_welcome_email(to: str, name: str, role: str) -> bool:
