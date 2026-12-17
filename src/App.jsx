@@ -9,7 +9,6 @@ import {
   ResetNewPassword,
   ProfileSettings,
   CampusGeofence,
-  CosMobileRequiredCover,
   LoadingBuffer,
   // COS Employee GUI Modules (SRS Section 8.1)
   EmployeeDashboard,
@@ -68,28 +67,6 @@ const getInviteTokenFromUrl = () => {
   return '';
 };
 
-const COS_WEB_BYPASS_KEY = 'performa_cos_web_bypass';
-
-// Apple mobile browsers (iOS / iPadOS including desktop-mode Safari) remember web access persistently;
-// Android & desktop browsers remember it only for the active browser session.
-const isAppleMobileDevice = () => {
-  if (typeof navigator === 'undefined') return false;
-  const ua = navigator.userAgent || '';
-  return /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && (navigator.maxTouchPoints || 0) > 1);
-};
-
-const readCosWebBypass = () => {
-  if (typeof window === 'undefined') return false;
-  try {
-    if (isAppleMobileDevice()) {
-      return localStorage.getItem(COS_WEB_BYPASS_KEY) === '1';
-    }
-    return sessionStorage.getItem(COS_WEB_BYPASS_KEY) === '1';
-  } catch {
-    return false;
-  }
-};
-
 export default function App() {
   const initialInviteToken = getInviteTokenFromUrl();
   const hasInviteLink = Boolean(initialInviteToken);
@@ -101,8 +78,6 @@ export default function App() {
   const hasToken = Boolean(localStorage.getItem('performa_token'));
 
   const [isAuthenticated, setIsAuthenticated] = useState(Boolean(hasToken && storedUser));
-  const [allowCosWeb, setAllowCosWeb] = useState(() => readCosWebBypass());
-  const lastForegroundPingAtRef = useRef(0);
   const [currentUser, setCurrentUser] = useState(() => {
     if (storedUser) {
       return {
@@ -344,23 +319,6 @@ export default function App() {
     };
   }, [isAuthenticated, isInviteSignup, currentUser?.id, currentUser?.role, refreshNotifications]);
 
-  // Foreground GPS presence keep-alive retired (replaced by upcoming Biometric DTR integration).
-
-  const handleContinueCosWeb = () => {
-    try {
-      if (isAppleMobileDevice()) {
-        localStorage.setItem(COS_WEB_BYPASS_KEY, '1');
-      } else {
-        sessionStorage.setItem(COS_WEB_BYPASS_KEY, '1');
-      }
-    } catch {}
-    setAllowCosWeb(true);
-    setCurrentView('dashboard');
-    if (typeof window !== 'undefined') {
-      window.history.replaceState(null, '', '#/dashboard');
-    }
-  };
-
   const handleMarkAsRead = async (id, readState = false) => {
     setNotifications((prev) =>
       prev.map((n) => (n.id === id ? { ...n, unread: readState } : n))
@@ -447,10 +405,6 @@ export default function App() {
       // Fallback
     }
     clearAllPerformaCache();
-    try {
-      sessionStorage.removeItem(COS_WEB_BYPASS_KEY);
-    } catch {}
-    setAllowCosWeb(readCosWebBypass());
     setIsAuthenticated(false);
     setAuthView('login');
     // Security Boundary: replace URL with login so Back button cannot reopen session
@@ -565,17 +519,6 @@ export default function App() {
   }
 
   // 2. Authenticated System Shell (SRS Section 8.1)
-  // Show Android APK cover for COS Employees unless they opted to continue on the website (iOS / Desktop)
-  if (currentUser?.role === 'COS Employee' && !allowCosWeb) {
-    return (
-      <CosMobileRequiredCover
-        currentUser={currentUser}
-        onLogout={handleLogout}
-        onContinueWeb={handleContinueCosWeb}
-      />
-    );
-  }
-
   return (
     <AppLayout
       currentUser={currentUser}
